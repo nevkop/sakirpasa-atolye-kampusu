@@ -123,3 +123,4 @@ export const sfx2 = {
   telefon() { [0, 0.18].forEach(d => { tone(880, 0.12, { type: 'square', gain: 0.08, delay: d }); tone(1100, 0.12, { type: 'square', gain: 0.06, delay: d + 0.06 }); }); },
   kombi() { tone(392, 0.15, { type: 'triangle', gain: 0.2 }); tone(523, 0.25, { type: 'triangle', gain: 0.2, delay: 0.14 }); noise(0.6, { freq: 300, q: 0.5, gain: 0.25, attack: 0.2, decay: 0.55 }); },
 };
+sfx2.adim = () => { noise(0.09, { freq: 260, q: 0.7, type: 'lowpass', gain: 0.22, decay: 0.08 }); };

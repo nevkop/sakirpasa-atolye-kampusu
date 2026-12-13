@@ -2,6 +2,7 @@
 // Returns hotspots (HS), camera views (VIEWS) and a small device API used by the game.
 import * as THREE from 'three';
 import { part, textTexture, glowTexture, grainTexture } from '../../core/toon.js';
+import { sfx2 } from '../../core/audio.js';
 
 const M = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, ...o });
 const CHROME = () => M(0xd8dde3, { metalness: 0.9, roughness: 0.18 });
@@ -43,12 +44,26 @@ export function buildScene(scene, renderer) {
 
   // ------------------------------------------------------------ room shell
   const room = new THREE.Group(); scene.add(room);
-  const wallMat = M(0xe9e2d3, { roughness: 0.92 });
-  const floorMat = M(0xb98a5a, { map: grainTexture('beton', 6), roughness: 0.7 });
+  const wallMat = M(0xe6e1d8, { roughness: 0.95 });
+  const plankTex = (() => {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 512; const g = c.getContext('2d');
+    for (let row = 0; row < 8; row++) {
+      let x = -Math.random() * 200;
+      while (x < 512) {
+        const w = 160 + Math.random() * 220, tone = 120 + Math.random() * 40;
+        g.fillStyle = `rgb(${tone + 40},${tone - 5},${tone - 50})`; g.fillRect(x, row * 64, w, 64);
+        for (let i = 0; i < 14; i++) { g.strokeStyle = `rgba(70,40,15,${0.05 + Math.random() * 0.08})`; g.beginPath(); const yy = row * 64 + Math.random() * 64; g.moveTo(x, yy); g.bezierCurveTo(x + w * 0.3, yy + 4, x + w * 0.6, yy - 4, x + w, yy + 2); g.stroke(); }
+        g.fillStyle = 'rgba(40,22,8,.55)'; g.fillRect(x, row * 64, 2, 64);
+        x += w;
+      }
+      g.fillStyle = 'rgba(40,22,8,.5)'; g.fillRect(0, row * 64, 512, 2);
+    }
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 2.2); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+  })();
+  const floorMat = M(0xffffff, { map: plankTex, roughness: 0.55 });
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(7, 5), floorMat);
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; room.add(floor);
   // parquet lines
-  for (let i = -3; i <= 3; i += 0.25) { const l = box(0.006, 0.002, 5, M(0x8b6440), i, 0.001, 0, room, false); l.receiveShadow = false; }
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(7, 5), M(0xf4f1ea, { roughness: 1 }));
   ceil.rotation.x = Math.PI / 2; ceil.position.y = 2.7; room.add(ceil);
   const back = box(7, 2.7, 0.1, wallMat, 0, 1.35, -2.55, room, false);
@@ -451,5 +466,11 @@ export function buildScene(scene, renderer) {
     setDust(k) { filterMats.forEach(m => m.opacity = 0.9 * k); },
     setGunk(k) { gunk.visible = k > 0.05; gunk.scale.y = Math.max(0.05, k); },
     fillTick() { st.fill = 0.1; },
+    footstep() { sfx2.adim(); },
+    foamPuff(p, small = false) { for (let i = 0; i < (small ? 2 : 10); i++) emit(puffs, tmp.copy(p).add(tv.set((Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.04, 0.02)), tv.set((Math.random() - 0.5) * 0.2, 0.05 + Math.random() * 0.1, 0.15), small ? 0.4 : 0.7); },
+    turnPart(id, a) {
+      if (id === 'l-kartus') cartridge.rotation.y = a; else if (id === 'l-sifon') nut.rotation.y = a;
+      else if (id === 'k-rakor') rakorNut.rotation.y = a; else if (id === 'a-rakor1') flare[0].rotation.x = a; else if (id === 'a-rakor2') flare[1].rotation.x = a;
+    },
   };
 }
