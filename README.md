@@ -9,7 +9,7 @@ Three.js ile yazılmış statik bir sitedir. Derleme adımı yoktur, GitHub Page
 | Alan | Oyun | Durum |
 |---|---|---|
 | Metal Teknolojisi | ⚡ Kaynak Atölyesi: 6 farklı parça, akım/açı ayarı, ark boyu, maske (İSG), kırılma testi | Oynanabilir |
-| Tesisat Teknolojisi ve İklimlendirme | 🌡️ Yaz Krizi | Yakında |
+| Tesisat Teknolojisi ve İklimlendirme | 🧰 Acil Servis (kombi, petek, musluk, sifon, rakor, klima) | Aktif |
 | Motorlu Araçlar Teknolojisi | 🚗 Arıza Avı | Yakında |
 | Plastik Teknolojisi | 🏭 Seri Üretim | Yakında |
 

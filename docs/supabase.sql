@@ -36,6 +36,7 @@ create table if not exists games (
   min_duration_ms integer not null
 );
 insert into games values ('kaynak', 150000, 175000) on conflict (id) do update set max_score = excluded.max_score, min_duration_ms = excluded.min_duration_ms;
+insert into games values ('servis', 100000, 235000) on conflict (id) do update set max_score = excluded.max_score, min_duration_ms = excluded.min_duration_ms;
 
 alter table players enable row level security;
 alter table scores  enable row level security;

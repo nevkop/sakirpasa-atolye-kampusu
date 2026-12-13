@@ -272,3 +272,27 @@ body.dokunmatik .k-btn.besle { display: none; }
 .ayar-kart.alt .kart { padding: 14px 16px; }
 .ayar-kart.alt h2 { font-size: 20px; }
 .ayar-kart.alt .secenek { padding: 10px 6px; }
+
+/* ---------- Tesisat · Acil Servis ---------- */
+.servis-hud .ipucu-serit { top: 96px; }
+.incele-cipler { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(max(14px, env(safe-area-inset-bottom)) + 150px); display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; width: min(560px, 94vw); pointer-events: auto; }
+.incele-cipler .cip { background: rgba(31,28,48,.94); color: var(--text); border: 3px solid var(--ink); border-radius: 999px; padding: 9px 14px; font-weight: 900; font-size: 15px; cursor: pointer; box-shadow: 0 3px 0 var(--ink); }
+.incele-cipler .cip.bakildi { background: #2d4a3a; }
+.teshis-btn { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(max(14px, env(safe-area-inset-bottom)) + 96px); pointer-events: auto; font-size: 18px; padding: 12px 26px; }
+.bilgi-balon { position: absolute; left: 50%; top: 150px; transform: translateX(-50%); background: #fffbea; color: #1d1a12; border: 3px solid var(--ink); border-radius: 14px; padding: 10px 16px; font-size: 17px; font-weight: 700; box-shadow: 0 5px 0 var(--ink); max-width: 90vw; text-align: center; animation: pop .3s cubic-bezier(.2,1.6,.4,1); }
+.bilgi-balon b { color: #b4520a; }
+.alet-kemeri { position: absolute; left: 50%; transform: translateX(-50%); bottom: max(10px, env(safe-area-inset-bottom)); display: flex; gap: 6px; pointer-events: auto; background: rgba(60,40,22,.92); border: 3px solid var(--ink); border-radius: 16px; padding: 6px; max-width: 96vw; overflow-x: auto; }
+.alet-kemeri.vurgu { animation: kemerNabiz .6s infinite alternate; border-color: var(--accent); }
+@keyframes kemerNabiz { from { box-shadow: 0 0 0 0 rgba(255,180,35,.0); } to { box-shadow: 0 0 0 6px rgba(255,180,35,.55); } }
+.alet-kemeri .alet { flex: none; width: 74px; padding: 6px 2px 4px; border-radius: 11px; border: 2px solid var(--ink); background: #5a3e24; color: #fff; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.alet-kemeri .alet .ikon { font-size: 26px; line-height: 1; }
+.alet-kemeri .alet .ad { font-size: 10px; font-weight: 800; line-height: 1.1; text-align: center; }
+.alet-kemeri .alet.secili { background: var(--accent); color: #1d1a12; transform: translateY(-3px); }
+.servis-olcer { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(max(10px, env(safe-area-inset-bottom)) + 92px); width: min(360px, 88vw); }
+.servis-olcer .serit { height: 18px; }
+.secenekler.dikey { flex-direction: column; }
+.secenekler.dikey .secenek { text-align: left; padding: 12px 14px; font-size: 16px; }
+.cagri-kart .musteri { font-size: 17px; font-style: italic; color: var(--text); }
+body.dokunmatik .alet-kemeri .alet { width: 58px; }
+body.dokunmatik .alet-kemeri .alet .ad { font-size: 9px; }
+@media (max-width: 600px) { .alet-kemeri { width: 96vw; gap: 4px; padding: 5px; overflow: visible; } .alet-kemeri .alet { flex: 1 1 0; width: auto; min-width: 0; } .alet-kemeri .alet .ikon { font-size: 22px; } .alet-kemeri .alet .ad { font-size: 8.5px; } }

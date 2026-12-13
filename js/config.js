@@ -22,8 +22,13 @@ export const DEPARTMENTS = [
     id: 'tesisat', ad: 'Tesisat Teknolojisi ve İklimlendirme', kisa: 'Tesisat', renk: '#4fd18b', ikon: '❄️',
     bina: { x: -7, z: -13, rot: 0.25 },
     oyunlar: [
-      { id: 'yaz-krizi', ad: 'Yaz Krizi', ikon: '🌡️', durum: 'yakinda',
-        aciklama: 'Klima, buzdolabı, soğuk oda, sıhhi tesisat: ihbarlar arka arkaya gelir. Teşhis koy, doğru tamiri yap.' },
+      {
+        id: 'servis', ad: 'Acil Servis', ikon: '🧰', durum: 'aktif',
+        aciklama: 'Çağrılar arka arkaya gelir: kombi basıncı, petek havası, damlayan musluk, tıkalı sifon, sızdıran rakor, klima filtresi ve gaz kaçağı. İncele, teşhis koy, güvenli tamir et.',
+        sure: 240, maxPuan: 100000,
+        yukle: () => import('./games/tesisat/game.js'),
+        rehber: () => import('./games/tesisat/rehber.js'),
+      },
     ],
   },
   {

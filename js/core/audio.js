@@ -94,3 +94,32 @@ export class ArcSound {
     this.src.stop(t + 0.15);
   }
 }
+
+// Continuous filtered noise (water, air hiss, vacuum pump…). set(level 0..1) fades it.
+export class LoopNoise {
+  constructor({ freq = 1200, type = 'bandpass', q = 0.8, gain = 0.25 } = {}) { Object.assign(this, { freq, type, q, gainMax: gain, on: false }); }
+  start() {
+    if (!ctx || this.on) return;
+    this.on = true;
+    const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    const f = ctx.createBiquadFilter(); f.type = this.type; f.frequency.value = this.freq; f.Q.value = this.q;
+    const g = ctx.createGain(); g.gain.value = 0;
+    src.connect(f); f.connect(g); g.connect(master); src.start();
+    Object.assign(this, { src, f, g });
+  }
+  set(level, freq) {
+    if (!this.on) this.start();
+    if (!this.g) return;
+    this.g.gain.setTargetAtTime(this.gainMax * level, ctx.currentTime, 0.05);
+    if (freq) this.f.frequency.setTargetAtTime(freq, ctx.currentTime, 0.05);
+  }
+  stop() { if (!this.on) return; this.on = false; try { this.g.gain.setTargetAtTime(0, ctx.currentTime, 0.05); this.src.stop(ctx.currentTime + 0.3); } catch {} }
+}
+export const sfx2 = {
+  vana() { tone(180, 0.1, { type: 'square', gain: 0.12, slide: -60 }); noise(0.08, { freq: 1500, gain: 0.15 }); },
+  fisCek() { tone(240, 0.06, { type: 'square', gain: 0.18 }); noise(0.05, { freq: 3000, gain: 0.2 }); },
+  sprey() { noise(0.4, { freq: 6000, q: 0.4, type: 'highpass', gain: 0.25, decay: 0.38 }); },
+  fiskirma() { noise(0.9, { freq: 900, q: 0.4, gain: 0.6, decay: 0.85 }); },
+  telefon() { [0, 0.18].forEach(d => { tone(880, 0.12, { type: 'square', gain: 0.08, delay: d }); tone(1100, 0.12, { type: 'square', gain: 0.06, delay: d + 0.06 }); }); },
+  kombi() { tone(392, 0.15, { type: 'triangle', gain: 0.2 }); tone(523, 0.25, { type: 'triangle', gain: 0.2, delay: 0.14 }); noise(0.6, { freq: 300, q: 0.5, gain: 0.25, attack: 0.2, decay: 0.55 }); },
+};
