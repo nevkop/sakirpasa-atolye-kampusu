@@ -10,6 +10,7 @@
 //  * Defect causes (Miller, The Fabricator, Lincoln): long arc → spatter, porosity, undercut;
 //    too fast → narrow/crowned bead, low penetration, undercut; too slow → excess metal, cold lap/overlap;
 //    current too high → spatter, undercut, burn-through; too low → poor penetration, sticking.
+//  * "zor: true" parts: narrower travel-speed window, test needs seam quality ≥70 and gaps <5 %.
 
 export const ELEKTROT = {
   2.5: { aralik: [50, 90], secenekler: [40, 70, 120] },
@@ -71,6 +72,27 @@ export const PARCALAR = [
     kalinlik: 6, elektrot: 3.25, aci: 45, yaricap: 35, yukseklik: 100, zorluk: 1.45,
     aciklama: 'Direk borusu taban plakasına çepeçevre kaynatılır. Rüzgâr yükü taşıyacak.',
   },
+  // ---- hard parts (appear after the first two parts)
+  {
+    id: 'vinc-plakasi', ad: 'Vinç Kanca Plakası', tip: 't', birlesim: 'T birleştirme (kalın, iki taraf)',
+    kalinlik: 10, elektrot: 4.0, aci: 45, boy: 210, zorluk: 2.1, ikiTaraf: true, zor: true,
+    aciklama: 'Yükü kaldıracak plaka. İki uzun köşe dikişi, dar hız aralığı. Test en sert hâliyle.',
+  },
+  {
+    id: 'hava-tanki', ad: 'Hava Tankı Ayağı', tip: 'boru', birlesim: 'Boru-plaka köşe dikişi (büyük çap)',
+    kalinlik: 8, elektrot: 4.0, aci: 45, yaricap: 55, yukseklik: 60, zorluk: 2.0, zor: true,
+    aciklama: 'Büyük çaplı boru, uzun ve kıvrımlı dikiş. Kıvrımda hızını bozma.',
+  },
+  {
+    id: 'ince-kutu', ad: 'İnce Sac Kutu', tip: 'alin', birlesim: 'Alın birleştirme (ince sac)',
+    kalinlik: 2, elektrot: 2.5, aci: 90, boy: 220, zorluk: 1.9, zor: true,
+    aciklama: '2 mm sac: yavaş kalırsan delersin, hızlı gidersen tutmaz. Uzun ve hassas bir dikiş.',
+  },
+  {
+    id: 'sasi-takviye', ad: 'Kamyon Şasi Takviyesi', tip: 'bindirme', birlesim: 'Bindirme birleştirme (kalın)',
+    kalinlik: 8, elektrot: 4.0, aci: 45, boy: 230, zorluk: 2.0, zor: true,
+    aciklama: 'Şasiye bindirilen takviye lama. Yol boyunca titreşim yiyecek: boşluk affetmez.',
+  },
 ];
 
 // Random order every game (shuffled bags, no immediate repeats).
@@ -86,6 +108,7 @@ export function partSequence(n = 30, recent = []) {
       first = false;
     }
     const p = bag.pop();
+    if (p.zor && out.length < 2) { bag.unshift(p); continue; } // warm up with normal parts first
     if (!out.length || p.id !== out[out.length - 1].id) out.push(p);
   }
   return out;

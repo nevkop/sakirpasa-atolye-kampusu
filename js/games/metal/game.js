@@ -26,6 +26,9 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   const camBase = { pos: new THREE.Vector3(0, 1.95, 1.95), look: new THREE.Vector3(0, 0.02, 0.1) };
   const camCur = { pos: camBase.pos.clone(), look: camBase.look.clone() };
   let camShake = 0, camT = 0;
+  const LOOK_AHEAD = new THREE.Vector3(0.12, 0, -0.02);
+  // offset given in the seam frame (x = along seam, z = towards the welder) → world
+  function fpOffset(o) { return new THREE.Vector3(-camTan.z, 0, camTan.x).multiplyScalar(o.z).addScaledVector(camTan, o.x).setY(o.y); }
   const FP_LAND = new THREE.Vector3(-0.3, 1.8, 1.6), FP_PORTRAIT = new THREE.Vector3(-0.2, 2.2, 2.05);
   const HAM_OFF = new THREE.Vector3(-2.15, -1.0, 0), HAM_YAW = new THREE.Euler(0, -0.6, 0);
   camera.position.copy(camBase.pos); camera.lookAt(camBase.look);
@@ -76,7 +79,8 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   cuff.rotation.z = Math.PI / 2; cuff.position.set(-0.75, -0.05, 0); glove.add(cuff);
   glove.position.y = 1.0; handle.add(glove);
   handle.scale.setScalar(0.6); holder.add(handle);
-  const GRIP_DIR = new THREE.Vector3(0.5, 0.12, 1).normalize(); // grip points back towards the welder (right hand)
+  const GRIP_DIR = new THREE.Vector3(); // grip points back towards the welder (right hand), set per frame from the seam tangent
+  const camTan = new THREE.Vector3(1, 0, 0); // smoothed horizontal seam tangent: the welder's head turns with curved seams
   const arcPoint = new THREE.Vector3();
   holder.visible = false;
   scene.add(holder);
@@ -166,6 +170,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   // ------------------------------------------------------------ game state
   let recent = []; try { recent = JSON.parse(localStorage.getItem('kaynak_son') || '[]'); } catch {}
   const seq = partSequence(30, recent);
+  { const force = new URLSearchParams(location.search).get('parca'); const fp = force && PARCALAR.find(p => p.id === force); if (fp) seq.unshift(fp); }
   try { localStorage.setItem('kaynak_son', JSON.stringify(seq.slice(0, 5).map(p => p.id))); } catch {}
   let seqIdx = 0;
   const G = {
@@ -346,7 +351,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       angRow.append(b);
     });
     setupEl = h('div', { class: 'ayar-kart alt' }, h('div', { class: 'kart' },
-      h('div', { class: 'alt-baslik' }, `Parça ${G.parts + 1} · ${def.birlesim}`),
+      h('div', { class: 'alt-baslik' }, `${def.zor ? '🔥 ZORLU · ' : ''}Parça ${G.parts + 1} · ${def.birlesim}`),
       h('h2', {}, def.ad),
       h('p', { style: { margin: '4px 0' } }, def.aciklama),
       h('div', { class: 'parca-bilgi' },
@@ -433,6 +438,20 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     return { ...best, out, tan, lat };
   }
 
+  function closeEnd() {
+    const last = Math.min(W.n - 1, Math.floor(W.s / CELL));
+    let qv = 70; for (let i = last; i >= 0; i--) if (W.cells[i] >= 0) { qv = W.cells[i]; break; }
+    for (let i = last; i < W.n; i++) if (W.cells[i] < 0) W.cells[i] = qv;
+    W.endReached = true; arcOff(); finishSeam();
+  }
+  const _sa = new THREE.Vector3(), _sb = new THREE.Vector3();
+  function screenTan(s) {
+    const s0 = Math.min(s, W.L - 4), s1 = s0 + 4;
+    _sa.copy(pointAt(s0).p).project(camera); _sb.copy(pointAt(s1).p).project(camera);
+    const x = (_sb.x - _sa.x) * window.innerWidth, y = -(_sb.y - _sa.y) * window.innerHeight;
+    const l = Math.hypot(x, y) || 1;
+    return { x: x / l, y: y / l };
+  }
   function pointAt(s) {
     let i = 0;
     while (i < W.cum.length - 2 && W.cum[i + 1] < s) i++;
@@ -516,7 +535,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     if (touchMode) {
       if (!maskDown) bulent();
       W.arcOn = true; W.started = true; W.v = (V_MIN + V_MAX) / 2;
-      W.anchor = { x: input.x, y: input.y, s: W.s, arc: 1.0 }; W.burn = 0; W.arc = 1.0;
+      W.anchor = true; W.px = input.x; W.py = input.y; W.sAcc = W.s; W.burn = 0; W.arc = 1.0;
       arcSound.start(); updateMask();
       const p0 = pointAt(W.s).p;
       for (let i = 0; i < 14; i++) emitSpark(p0, 1.2);
@@ -560,16 +579,24 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       W.stuck -= dt;
       if (W.stuck <= 0 && input.down) {
         W.arcOn = true; W.arc = 1.0; arcSound.start(); updateMask();
-        W.anchor = { x: input.x, y: input.y, s: W.s, arc: 1.0 }; W.burn = 0;
+        W.anchor = true; W.px = input.x; W.py = input.y; W.sAcc = W.s; W.burn = 0;
       }
     }
     let pr = null, wp = null;
     if (touchMode) {
       let ts = W.s;
       if (W.arcOn && input.down && W.anchor) {
+        // finger motion is split along / across the seam as it appears on screen,
+        // so curved seams (pipe) can be followed naturally without changing the arc
+        const st = screenTan(W.s);
+        const dx = input.x - W.px, dy = input.y - W.py; W.px = input.x; W.py = input.y;
+        const along = dx * st.x + dy * st.y, across = -dx * st.y + dy * st.x;
         const gain = W.L / (0.62 * window.innerWidth);
-        ts = Math.max(0, Math.min(W.L, W.anchor.s + (input.x - W.anchor.x) * gain));
-        ts = Math.max(W.s - 30, Math.min(W.s + 30, ts));
+        W.sAcc += along * gain;
+        if (input.x > window.innerWidth * 0.94) W.sAcc += 45 * dt; // finger at the screen edge: keep going
+        W.sAcc = Math.max(W.s - 30, Math.min(W.s + 30, Math.max(0, Math.min(W.L, W.sAcc))));
+        ts = W.sAcc;
+        W.across = across;
       }
       const pa = pointAt(ts);
       pr = { s: ts, q: pa.p, out: pa.out, tan: pa.tan, lat: 0, d: 0 };
@@ -582,8 +609,8 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     if (W.arcOn && pr) {
       // electrode consumption + feeding
       if (touchMode && W.anchor) {
-        W.burn += (BURN - (input.feed ? FEED : 0)) * dt;
-        W.arc = W.anchor.arc - (input.y - W.anchor.y) * (ARC_FULL / TOUCH_ARC_PX) + W.burn;
+        W.arc += (BURN - (input.feed ? FEED : 0)) * dt - (W.across || 0) * (ARC_FULL / TOUCH_ARC_PX);
+        W.across = 0;
       } else {
         W.arc += (BURN - (input.feed ? FEED : 0)) * dt;
       }
@@ -593,6 +620,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       W.lat = pr.lat;
       P.electrodeMM = Math.max(45, P.electrodeMM - dt * 6);
       setElectrodeLength(P.electrodeMM, d);
+      if ((W.arc < ARC_STICK || W.arc >= ARC_FULL) && W.s >= W.L - 10) { closeEnd(); return; }
       if (W.arc < ARC_STICK) { // stuck
         W.arcOn = false; W.stuck = 0.9; arcSound.stop(); updateMask(); sfx.yapisma(); addDefect('yapisma');
         bigText('YAPIŞTI!', 'kotu', touchMode ? 'Ark çok kısaldı. Bu kadar aşağı inme.' : 'Ark çok kısaldı. Elektrodu kopar, beslemeyi azalt.', 900);
@@ -622,6 +650,8 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     holder.position.lerp(tipPos, W.arcOn ? 1 : 0.5);
     holder.quaternion.setFromUnitVectors(up, axis);
     // grip direction in world space, expressed in the holder's local frame
+    if (W.started) { const th = new THREE.Vector3(tan.x, 0, tan.z); if (th.lengthSq() > 1e-6) camTan.lerp(th.normalize(), Math.min(1, dt * 4)).normalize(); }
+    GRIP_DIR.set(0, 0.12, 0).addScaledVector(camTan, 0.5).add(new THREE.Vector3(-camTan.z, 0, camTan.x)).normalize();
     handle.quaternion.copy(holder.quaternion).invert().multiply(new THREE.Quaternion().setFromUnitVectors(up, GRIP_DIR));
     arcPoint.copy(target);
     tipGlow.material.color.set(W.arcOn ? 0xfff3c0 : 0x5a3a20);
@@ -658,7 +688,8 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     else if (W.needRestrike) hint(touchMode ? 'Ark söndü. Bırakıp <b>yeniden bas</b>.' : 'Ark söndü. Bıraktığın yerden <b>tekrar bas</b>.');
   }
 
-  function speedLabel(v) { return v < V_MIN ? 'yavaş' : v > V_MAX ? 'hızlı' : 'iyi'; }
+  function vBand() { return P?.def?.zor ? [32, 58] : [V_MIN, V_MAX]; } // hard parts: narrower travel-speed window
+  function speedLabel(v) { const [a, b] = vBand(); return v < a ? 'yavaş' : v > b ? 'hızlı' : 'iyi'; }
   function setGauge(g, frac, val, sub) {
     g.needle.style.left = (Math.max(0, Math.min(1, frac)) * 100) + '%';
     g.val.textContent = sub ? `${val} · ${sub}` : val;
@@ -667,8 +698,9 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   function cellQuality(v, arc, lat) {
     const flags = {};
     let fv = 1;
-    if (v < V_MIN) { fv = Math.max(0.35, 1 - (V_MIN - v) / 45); if (v < V_MIN - 6) flags.yavas = 1; }
-    else if (v > V_MAX) { fv = Math.max(0.3, 1 - (v - V_MAX) / 55); if (v > V_MAX + 8) flags.hizli = 1; }
+    const [vmn, vmx] = vBand();
+    if (v < vmn) { fv = Math.max(0.35, 1 - (vmn - v) / 45); if (v < vmn - 6) flags.yavas = 1; }
+    else if (v > vmx) { fv = Math.max(0.3, 1 - (v - vmx) / 55); if (v > vmx + 8) flags.hizli = 1; }
     let fa = 1;
     if (arc > ARC_OK[1]) { fa = Math.max(0.4, 1 - (arc - ARC_OK[1]) / (ARC_FULL - ARC_OK[1]) * 0.6); if (arc > ARC_OK[1] + 0.15) flags.uzunArk = 1; }
     else if (arc < ARC_OK[0]) { fa = Math.max(0.6, 1 - (ARC_OK[0] - arc) * 1.1); }
@@ -781,7 +813,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     const avg = qs.reduce((a, b) => a + b, 0) / qs.length;
     const maxGap = Math.max(...P.seamResults.map(r => r.gapFrac));
     P.avg = avg;
-    P.pass = minQ >= TEST_PASS && maxGap < 0.08;
+    P.pass = minQ >= (P.def.zor ? 70 : TEST_PASS) && maxGap < (P.def.zor ? 0.05 : 0.08);
     bigText('KIRILMA TESTİ', 'sari', '', 800);
     // ram
     const ram = part(new THREE.BoxGeometry(0.5, 0.35, 0.5), 0x2f343d, { t: 0.01 });
@@ -955,12 +987,13 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     let tp, tl;
     const portrait = camera.aspect < 1;
     if (G.phase === 'kaynak' && W && W.started) {
-      tp = arcPoint.clone().add(portrait ? FP_PORTRAIT : FP_LAND);
-      tl = arcPoint.clone().add(new THREE.Vector3(0.12, 0, -0.02));
+      tp = arcPoint.clone().add(fpOffset(portrait ? FP_PORTRAIT : FP_LAND));
+      tl = arcPoint.clone().add(fpOffset(LOOK_AHEAD));
       tp.x += Math.sin(camT * 0.9) * 0.012; tp.y += Math.sin(camT * 1.3) * 0.01; // breathing
     } else if (G.phase === 'kaynak' && W) {
       const p0 = W.wpts[0];
-      tp = p0.clone().add(portrait ? FP_PORTRAIT : FP_LAND); tl = p0.clone().add(new THREE.Vector3(0.12, 0, -0.02));
+      const t0 = pointAt(0).tan; camTan.set(t0.x, 0, t0.z).normalize();
+      tp = p0.clone().add(fpOffset(portrait ? FP_PORTRAIT : FP_LAND)); tl = p0.clone().add(fpOffset(LOOK_AHEAD));
     } else if (G.phase === 'curuf' && P?.chipCenter) {
       tp = P.chipCenter.clone().add(new THREE.Vector3(-0.3, portrait ? 2.3 : 1.9, portrait ? 2.1 : 1.7));
       tl = P.chipCenter.clone();
@@ -1177,6 +1210,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
         return W.wpts.map(p => { const v = p.clone().project(camera); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; });
       },
       arc: () => W ? W.arc : null,
+      w: () => W ? { s: W.s, L: W.L } : null,
       ampOk: () => P ? P.ampOptions.findIndex(a => a >= P.ed.aralik[0] && a <= P.ed.aralik[1]) : -1,
       angOk: () => P ? P.angleOptions.indexOf(P.def.aci) : -1,
       slagScreen() {
