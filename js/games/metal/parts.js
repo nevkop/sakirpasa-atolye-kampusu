@@ -53,14 +53,14 @@ export const PARCALAR = [
   },
 ];
 
-// First part is always the easy butt joint; then a shuffled cycle without immediate repeats.
+// Random order every game (shuffled bags, no immediate repeats).
 export function partSequence(n = 30) {
-  const out = [PARCALAR[0]];
+  const out = [];
   let bag = [];
   while (out.length < n) {
     if (!bag.length) bag = shuffle(PARCALAR.slice());
     const p = bag.pop();
-    if (p.id !== out[out.length - 1].id) out.push(p);
+    if (!out.length || p.id !== out[out.length - 1].id) out.push(p);
   }
   return out;
 }

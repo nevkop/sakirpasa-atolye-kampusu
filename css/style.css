@@ -244,3 +244,15 @@ body.oyunda #ust-bar { display: none; }
   .rapor { top: auto; bottom: 230px; right: 8px; }
   .alan-panel { margin-bottom: 150px; }
 }
+
+/* Guide + inline help */
+.hub-ipucu small { display: block; text-align: center; font-size: 12px; font-weight: 700; color: var(--muted); margin-top: 2px; }
+.rehber h3 { margin: 18px 0 6px; font-size: 17px; }
+.rehber p { margin: 4px 0 8px; }
+.rehber-tablo { margin: 8px 0 4px; font-size: 14px; }
+.rehber-tablo td, .rehber-tablo th { padding: 6px 6px; }
+.ipucu-tablo { margin: 4px 0 8px; background: var(--panel-2); border: 2px solid var(--ink); border-radius: 10px; padding: 6px 10px; font-size: 13px; color: var(--muted); }
+.ipucu-tablo summary { cursor: pointer; font-weight: 800; color: var(--accent); }
+.ipucu-tablo b { color: var(--text); }
+.ayar-kart { max-height: 88vh; overflow-y: auto; }
+body.dokunmatik .k-btn.besle { display: none; }

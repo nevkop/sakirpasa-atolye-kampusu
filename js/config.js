@@ -7,19 +7,20 @@ export const SITE_NAME = 'Şakirpaşa Atölye Kampüsü';
 export const DEPARTMENTS = [
   {
     id: 'metal', ad: 'Metal Teknolojisi', kisa: 'Metal', renk: '#ff8a3d', ikon: '🔥',
-    bina: { x: -13, z: -2, rot: 0.55 },
+    bina: { x: -16, z: 0, rot: 0.75 },
     oyunlar: [
       {
         id: 'kaynak', ad: 'Kaynak Atölyesi', ikon: '⚡', durum: 'aktif',
         aciklama: 'Her turda farklı bir parça: alın, T, bindirme, boru flanşı. Akımı seç, dikişi çek, kırılma testini geç.',
-        sure: 90, maxPuan: 20000,
+        sure: 90, maxPuan: 60000,
         yukle: () => import('./games/metal/game.js'),
+        rehber: () => import('./games/metal/rehber.js'),
       },
     ],
   },
   {
     id: 'tesisat', ad: 'Tesisat Teknolojisi ve İklimlendirme', kisa: 'Tesisat', renk: '#4fd18b', ikon: '❄️',
-    bina: { x: -4.5, z: -9, rot: 0.18 },
+    bina: { x: -7, z: -13, rot: 0.25 },
     oyunlar: [
       { id: 'yaz-krizi', ad: 'Yaz Krizi', ikon: '🌡️', durum: 'yakinda',
         aciklama: 'Klima, buzdolabı, soğuk oda, sıhhi tesisat: ihbarlar arka arkaya gelir. Teşhis koy, doğru tamiri yap.' },
@@ -27,7 +28,7 @@ export const DEPARTMENTS = [
   },
   {
     id: 'motor', ad: 'Motorlu Araçlar Teknolojisi', kisa: 'Motor', renk: '#e04848', ikon: '🔧',
-    bina: { x: 4.5, z: -9, rot: -0.18 },
+    bina: { x: 7, z: -13, rot: -0.25 },
     oyunlar: [
       { id: 'ariza-avi', ad: 'Arıza Avı', ikon: '🚗', durum: 'yakinda',
         aciklama: 'Araç gelir, belirti verir. Ölç, teşhis koy, doğru parçayı değiştir. Yanlış parça süre yer.' },
@@ -35,7 +36,7 @@ export const DEPARTMENTS = [
   },
   {
     id: 'plastik', ad: 'Plastik Teknolojisi', kisa: 'Plastik', renk: '#3fb6e8', ikon: '🧪',
-    bina: { x: 13, z: -2, rot: -0.55 },
+    bina: { x: 16, z: 0, rot: -0.75 },
     oyunlar: [
       { id: 'seri-uretim', ad: 'Seri Üretim', ikon: '🏭', durum: 'yakinda',
         aciklama: 'Tek enjeksiyon makinesi, tarife göre farklı ürünler. Sıcaklığı, basıncı ve soğuma süresini ayarla.' },

@@ -4,6 +4,7 @@ import { toon, part, textTexture, glowTexture, INK } from '../../core/toon.js';
 import { h, fmt, BULENT_SVG } from '../../core/ui.js';
 import { sfx, ArcSound } from '../../core/audio.js';
 import { PARCALAR, ELEKTROT, ACI_SECENEKLERI, KUSURLAR, partSequence } from './parts.js';
+import { AKIM_TABLOSU_HTML } from './rehber.js';
 
 const S = 0.01;              // world units per mm
 const CELL = 3;              // mm per bead cell
@@ -151,6 +152,10 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
   // input state
   const input = { down: false, feed: false, x: 0, y: 0, touch: false };
   let maskDown = false;
+  // touch screens use relative one-finger control (see rehber.js): right = advance, down = shorten arc
+  let touchMode = matchMedia('(pointer: coarse)').matches;
+  document.body.classList.toggle('dokunmatik', touchMode);
+  const TOUCH_ARC_PX = 170; // finger travel (px) for the whole arc-length scale
 
   // ------------------------------------------------------------ part building
   function buildPart(def) {
@@ -254,7 +259,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     P.grp.position.x = -4;
     scene.add(P.grp);
     partEl.innerHTML = '';
-    partEl.append(def.ad, h('small', {}, `${def.birlesim} · ${def.kalinlik} mm · Ø${String(def.elektrot).replace('.', ',')} elektrot`));
+    partEl.append(def.ad, h('small', {}, `${def.birlesim} · ${def.kalinlik} mm · Ø${dTxt(def.elektrot)} elektrot`));
     maskDown = false; updateMask();
     reportEl.innerHTML = '';
     G.phase = 'giris';
@@ -281,7 +286,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
           const v = ed.secenekler[i]; c.disabled = true;
           if (v >= ed.aralik[0] && v <= ed.aralik[1]) c.classList.add('dogru'); else if (c === b) c.classList.add('yanlis');
         });
-        ampInfo.innerHTML = `Ø${String(def.elektrot).replace('.', ',')} rutil elektrot için üretici aralığı <b>${ed.aralik[0]}–${ed.aralik[1]} A</b>. Her zaman kutudaki değere bak.`;
+        ampInfo.innerHTML = `Ø${dTxt(def.elektrot)} rutil elektrot için üretici aralığı <b>${ed.aralik[0]}–${ed.aralik[1]} A</b>. Her zaman kutudaki değere bak.`;
         machine.setAmps(a);
         if (ok) { sfx.dogru(); addScore(100); } else { sfx.yanlis(); G.setupWrong++; addDefect(a < ed.aralik[0] ? 'dusukAkim' : 'yuksekAkim'); }
         done();
@@ -311,9 +316,12 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
       h('p', { style: { margin: '4px 0' } }, def.aciklama),
       h('div', { class: 'parca-bilgi' },
         h('div', { class: 'bilgi-cip' }, h('span', {}, 'Malzeme kalınlığı'), `${def.kalinlik} mm`),
-        h('div', { class: 'bilgi-cip' }, h('span', {}, 'Elektrot'), `Ø${String(def.elektrot).replace('.', ',')} mm rutil`),
+        h('div', { class: 'bilgi-cip' }, h('span', {}, 'Elektrot'), `Ø${dTxt(def.elektrot)} mm rutil`),
         h('div', { class: 'bilgi-cip' }, h('span', {}, 'Dikiş'), P.seams.length > 1 ? `${P.seams.length} parça` : 'tek')),
-      h('div', { class: 'secim-grup' }, h('div', { class: 'soru' }, '1) Makinede akımı kaça ayarlarsın?'), ampRow, ampInfo),
+      h('div', { class: 'secim-grup' }, h('div', { class: 'soru' }, '1) Makinede akımı kaça ayarlarsın?'),
+        h('details', { class: 'ipucu-tablo' }, h('summary', {}, '📘 Nasıl bulurum? (akım tablosu)'),
+          h('div', { html: 'Elektrot çapını tabloda bul, seçeneklerden <b>aralığın içindekini</b> seç.' + AKIM_TABLOSU_HTML })),
+        ampRow, ampInfo),
       h('div', { class: 'secim-grup' }, h('div', { class: 'soru' }, '2) Elektrodun çalışma açısı?'), angRow, angInfo),
     ));
     document.body.append(setupEl);
@@ -352,8 +360,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     holder.visible = true;
     setElectrodeLength(P.electrodeMM, P.def.elektrot);
     G.phase = 'kaynak';
-    if (!maskDown) hint('Önce <b>MASKE</b>yi indir (M). Sonra yeşil <b>BAŞLA</b> noktasından basılı tutup dikiş boyunca sürükle.');
-    else hint('Yeşil <b>BAŞLA</b> noktasından basılı tutup sürükle. Ark uzarsa <b>BESLE</b>.');
+    hint(startHint());
   }
 
   function marker(text, color, p) {
@@ -417,6 +424,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     if (e.button === 2) { input.feed = true; feedBtn.classList.add('basili'); return; }
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     input.down = true; input.touch = e.pointerType !== 'mouse';
+    if (touchMode !== input.touch) { touchMode = input.touch; document.body.classList.toggle('dokunmatik', touchMode); resize(window.innerWidth, window.innerHeight); }
     input.x = e.clientX; input.y = e.clientY;
     try { cv.setPointerCapture(e.pointerId); } catch {}
     tryStrike();
@@ -450,7 +458,13 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
   function toggleMask() {
     if (W?.arcOn) return; // never lift the mask while the arc burns
     maskDown = !maskDown; sfx.click(); updateMask();
-    if (G.phase === 'kaynak' && maskDown) hint('Yeşil <b>BAŞLA</b> noktasından basılı tutup sürükle. Ark uzarsa <b>BESLE</b>.');
+    if (G.phase === 'kaynak' && !W?.started) hint(startHint());
+  }
+  function startHint() {
+    if (!maskDown) return 'Önce <b>MASKE</b>yi indir' + (touchMode ? '.' : ' (M).');
+    return touchMode
+      ? 'Ekrana bas ve tut. Parmağını <b>sağa</b> kaydır, elektrot eridikçe hafif <b>aşağı</b> indir.'
+      : 'Yeşil <b>BAŞLA</b> noktasından basılı tutup sürükle. Ark uzarsa <b>BESLE</b> (Boşluk).';
   }
   function updateMask() {
     maskBtn.classList.toggle('indi', maskDown);
@@ -462,6 +476,16 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
   const arcSound = new ArcSound();
   function tryStrike() {
     if (G.phase !== 'kaynak' || !W || W.endReached || W.stuck > 0) return;
+    if (touchMode) {
+      if (!maskDown) bulent();
+      W.arcOn = true; W.started = true; W.v = (V_MIN + V_MAX) / 2;
+      W.anchor = { x: input.x, y: input.y, s: W.s, arc: 1.0 }; W.burn = 0; W.arc = 1.0;
+      arcSound.start(); updateMask();
+      const p0 = pointAt(W.s).p;
+      for (let i = 0; i < 14; i++) emitSpark(p0, 1.2);
+      hint(null);
+      return;
+    }
     const wp = pointerWorld(); if (!wp) return;
     const lo = W.lastS != null ? Math.max(0, W.lastS - 40) : 0;
     const hi = W.lastS != null ? W.lastS + 40 : (W.started ? W.L : Math.min(W.L, 60));
@@ -497,16 +521,35 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     // stuck electrode
     if (W.stuck > 0) {
       W.stuck -= dt;
-      if (W.stuck <= 0 && input.down) { W.arcOn = true; W.arc = 1.0; arcSound.start(); updateMask(); }
+      if (W.stuck <= 0 && input.down) {
+        W.arcOn = true; W.arc = 1.0; arcSound.start(); updateMask();
+        W.anchor = { x: input.x, y: input.y, s: W.s, arc: 1.0 }; W.burn = 0;
+      }
     }
-    const wp = pointerWorld();
-    let pr = null;
-    if (wp && W.started) pr = project(wp, Math.max(0, W.s - 30), Math.min(W.L, W.s + 30)) ;
+    let pr = null, wp = null;
+    if (touchMode) {
+      let ts = W.s;
+      if (W.arcOn && input.down && W.anchor) {
+        const gain = W.L / (0.62 * window.innerWidth);
+        ts = Math.max(0, Math.min(W.L, W.anchor.s + (input.x - W.anchor.x) * gain));
+        ts = Math.max(W.s - 30, Math.min(W.s + 30, ts));
+      }
+      const pa = pointAt(ts);
+      pr = { s: ts, q: pa.p, out: pa.out, tan: pa.tan, lat: 0, d: 0 };
+    } else {
+      wp = pointerWorld();
+      if (wp && W.started) pr = project(wp, Math.max(0, W.s - 30), Math.min(W.L, W.s + 30));
+    }
     // holder follows the pointer, snapped to the seam height
     const target = pr ? pr.q.clone().addScaledVector(pr.out, pr.lat * S) : (wp || W.wpts[0]);
     if (W.arcOn && pr) {
       // electrode consumption + feeding
-      W.arc += (BURN - (input.feed ? FEED : 0)) * dt + (Math.random() - 0.5) * 0.08 * dt * 60 * 0.05;
+      if (touchMode && W.anchor) {
+        W.burn += (BURN - (input.feed ? FEED : 0)) * dt;
+        W.arc = W.anchor.arc - (input.y - W.anchor.y) * (ARC_FULL / TOUCH_ARC_PX) + W.burn;
+      } else {
+        W.arc += (BURN - (input.feed ? FEED : 0)) * dt;
+      }
       const ds = Math.max(-40, Math.min(40, pr.s - W.s));
       const vInst = Math.abs(ds) / Math.max(dt, 1e-3);
       W.v += (vInst - W.v) * (1 - Math.exp(-dt * 7));
@@ -515,11 +558,11 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
       setElectrodeLength(P.electrodeMM, d);
       if (W.arc < ARC_STICK) { // stuck
         W.arcOn = false; W.stuck = 0.9; arcSound.stop(); updateMask(); sfx.yapisma(); addDefect('yapisma');
-        bigText('YAPIŞTI!', 'kotu', 'Ark çok kısaldı. Elektrodu kopar, beslemeyi azalt.', 900);
+        bigText('YAPIŞTI!', 'kotu', touchMode ? 'Ark çok kısaldı. Parmağını bu kadar indirme.' : 'Ark çok kısaldı. Elektrodu kopar, beslemeyi azalt.', 900);
         markCells(W.s - 6, W.s + 6, 'yapisma', 0.6);
       } else if (W.arc >= ARC_FULL) { // arc goes out
         W.arcOn = false; arcSound.stop(); updateMask(); W.needRestrike = true;
-        bigText('ARK SÖNDÜ', 'kotu', 'Ark çok uzadı. BESLE ile elektrodu yaklaştır, tekrar bas.', 1100);
+        bigText('ARK SÖNDÜ', 'kotu', touchMode ? 'Ark çok uzadı. Parmağını kaldırıp yeniden bas.' : 'Ark çok uzadı. BESLE ile elektrodu yaklaştır, tekrar bas.', 1100);
         addDefect('uzunArk');
       } else {
         deposit(W.s, pr.s, dt);
@@ -567,12 +610,12 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     }
     // ----- gauges
     setGauge(gSpeed, W.v / V_SCALE, W.arcOn ? `${Math.round(W.v)}` : '–', W.arcOn ? speedLabel(W.v) : '');
-    setGauge(gArc, (W.arcOn || W.stuck > 0 ? W.arc : 0) / ARC_FULL, W.arcOn ? `${(W.arc * d).toFixed(1).replace('.', ',')} mm` : '–', W.arcOn ? `hedef ≈ ${String(d).replace('.', ',')} mm` : '');
-    if (W.arcOn && W.arc > ARC_OK[1] + 0.25) hint('Ark uzuyor! <b>BESLE</b> (Boşluk / sağ tık) ile elektrodu yaklaştır.');
-    else if (W.arcOn && W.arc < ARC_OK[0] - 0.12) hint('Ark çok kısa! Beslemeyi bırak, yoksa <b>yapışır</b>.');
+    setGauge(gArc, (W.arcOn || W.stuck > 0 ? W.arc : 0) / ARC_FULL, W.arcOn ? `${(W.arc * d).toFixed(1).replace('.', ',')} mm` : '–', W.arcOn ? `hedef ≈ ${dTxt(d)} mm` : '');
+    if (W.arcOn && W.arc > ARC_OK[1] + 0.25) hint(touchMode ? 'Ark uzuyor! Parmağını biraz <b>aşağı</b> kaydır.' : 'Ark uzuyor! <b>BESLE</b> (Boşluk / sağ tık) ile elektrodu yaklaştır.');
+    else if (W.arcOn && W.arc < ARC_OK[0] - 0.12) hint(touchMode ? 'Ark çok kısa! Parmağını biraz <b>yukarı</b> al, yoksa <b>yapışır</b>.' : 'Ark çok kısa! Beslemeyi bırak, yoksa <b>yapışır</b>.');
     else if (W.arcOn && Math.abs(W.lat) > LAT_OK * 1.8) hint('Dikiş hattından kayıyorsun. <b>Çizgiyi</b> takip et.');
     else if (W.arcOn) hint(null);
-    else if (W.needRestrike) hint('Ark söndü. Bıraktığın yerden <b>tekrar bas</b>.');
+    else if (W.needRestrike) hint(touchMode ? 'Ark söndü. Parmağını kaldır, <b>yeniden bas</b>.' : 'Ark söndü. Bıraktığın yerden <b>tekrar bas</b>.');
   }
 
   function speedLabel(v) { return v < V_MIN ? 'yavaş' : v > V_MAX ? 'hızlı' : 'iyi'; }
@@ -787,9 +830,14 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
       h('ol', { class: 'ders-listesi' },
         h('li', { html: '<b>Ayar:</b> Parçaya göre akımı ve elektrot açısını seç.' }),
         h('li', { html: '<b>Maske:</b> Ark yakmadan önce <b>MASKE</b>yi indir (M). Yoksa Bülent gelir, puan yarıya iner.' }),
-        h('li', { html: '<b>Kaynak:</b> Yeşil noktadan basılı tut, çizgi boyunca <b>sabit hızla</b> sürükle.' }),
-        h('li', { html: '<b>Ark boyu:</b> Elektrot eridikçe ark uzar. <b>BESLE</b> (Boşluk / sağ tık / sarı tuş) ile yaklaştır, ama yapıştırma!' }),
+        touchMode
+          ? h('li', { html: '<b>Kaynak (telefon):</b> Ekrana bas ve tut. Parmağını <b>sağa</b> kaydırınca elektrot dikiş boyunca ilerler, <b>sabit hızla</b> git.' })
+          : h('li', { html: '<b>Kaynak:</b> Yeşil noktadan basılı tut, çizgi boyunca <b>sabit hızla</b> sürükle.' }),
+        touchMode
+          ? h('li', { html: '<b>Ark boyu:</b> Elektrot eridikçe ark uzar. Parmağını hafif <b>aşağı</b> indirerek yaklaştır, fazla inersen yapışır. Yani parmak <b>sağ-aşağı çapraz</b> gider.' })
+          : h('li', { html: '<b>Ark boyu:</b> Elektrot eridikçe ark uzar. <b>BESLE</b> (Boşluk / sağ tık / sarı tuş) ile yaklaştır, ama yapıştırma!' }),
       ),
+      h('details', { class: 'ipucu-tablo' }, h('summary', {}, '📘 Akımı nasıl bulurum?'), h('div', { html: 'Parça kartındaki elektrot çapını tabloda bul, seçeneklerden aralığın içindekini seç.' + AKIM_TABLOSU_HTML })),
       h('div', { class: 'not', style: { marginBottom: '12px' } }, 'Oyunda süreler hızlandırılmıştır; akım aralıkları ve açılar gerçek atölye değerleridir.'),
       h('button', { class: 'btn tam', onclick: () => { card.remove(); sfx.click(); startPart(); } }, 'Başla!')));
     document.body.append(card);
@@ -866,7 +914,10 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     // camera: gentle follow of the arc + shake
     const follow = W && G.phase === 'kaynak' ? holder.position : null;
     const tp = camBase.pos.clone(), tl = camBase.look.clone();
-    if (follow) { tp.x += follow.x * 0.35; tl.x += follow.x * 0.5; tl.z += (follow.z - 0.1) * 0.3; }
+    if (follow) {
+      const f = touchMode ? 0.95 : 0.35;
+      tp.x += follow.x * f; tl.x += follow.x * (touchMode ? 1 : 0.5); tl.z += (follow.z - 0.1) * 0.3;
+    }
     if (G.phase === 'test') { tp.add(new THREE.Vector3(0.6, 0.1, 0.5)); }
     const k = 1 - Math.pow(0.02, dt);
     camCur.pos.lerp(tp, k); camCur.look.lerp(tl, k);
@@ -924,7 +975,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     camera.fov = portrait ? 55 : 42;
     // keep the whole work piece (≈2.7 units wide incl. markers) in frame on narrow screens
     const hHalf = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
-    const dist = Math.max(2.75, 1.4 / Math.tan(hHalf));
+    const dist = touchMode ? Math.max(1.6, 0.75 / Math.tan(hHalf)) : Math.max(2.75, 1.4 / Math.tan(hHalf));
     camBase.pos.set(0, dist * 0.72, dist * 0.69);
     camera.updateProjectionMatrix();
   }
@@ -934,6 +985,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     arcSound.stop();
     hud.remove(); maskFilter.remove(); flash.remove(); setupEl?.remove(); introCard?.remove();
     document.querySelectorAll('.bulent').forEach(b => b.remove());
+    document.body.classList.remove('dokunmatik');
     disposeTree(scene);
   }
 
@@ -954,6 +1006,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
 }
 
 // ------------------------------------------------------------------ helpers
+function dTxt(d) { return (d % 1 ? String(d) : d.toFixed(1)).replace(".", ","); }
 function easeOut(k) { return 1 - Math.pow(1 - k, 3); }
 function easeIn(k) { return k * k * k; }
 

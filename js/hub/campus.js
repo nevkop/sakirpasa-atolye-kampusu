@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { toon, part, textTexture, INK } from '../core/toon.js';
 import { DEPARTMENTS } from '../config.js';
+import { OrbitControls } from '../../vendor/OrbitControls.js';
 
 export function createCampus(renderer) {
   const scene = new THREE.Scene();
@@ -23,7 +24,7 @@ export function createCampus(renderer) {
   // ---- ground
   const grass = new THREE.Mesh(new THREE.CircleGeometry(80, 48), toon(0x7cc35a));
   grass.rotation.x = -Math.PI / 2; grass.receiveShadow = true; scene.add(grass);
-  const yard = new THREE.Mesh(new THREE.CircleGeometry(17, 48), toon(0xb9b3a6));
+  const yard = new THREE.Mesh(new THREE.CircleGeometry(21, 48), toon(0xb9b3a6));
   yard.rotation.x = -Math.PI / 2; yard.position.y = 0.02; yard.receiveShadow = true; scene.add(yard);
   // walkway to each workshop + to main building
   const pathMat = toon(0xd8d0bf);
@@ -31,7 +32,7 @@ export function createCampus(renderer) {
     const p = new THREE.Mesh(new THREE.PlaneGeometry(2.2, len), pathMat);
     p.rotation.x = -Math.PI / 2; p.rotation.z = rot; p.position.set(x, 0.03, z); p.receiveShadow = true; scene.add(p);
   };
-  addPath(0, -14, 12, 0);
+  addPath(0, -18, 20, 0);
   // court lines
   const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const ring = new THREE.Mesh(new THREE.RingGeometry(4.2, 4.45, 48), lineMat);
@@ -59,14 +60,14 @@ export function createCampus(renderer) {
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(14, 1.75),
     new THREE.MeshBasicMaterial({ map: textTexture('ŞAKİRPAŞA M.T.A.L.', { w: 1792, h: 224, bg: '#1f3b6b', size: 130 }) }));
   sign.position.set(0, 7.6, 3.12); main.add(sign);
-  main.position.set(0, 0, -24);
+  main.position.set(0, 0, -30);
   scene.add(main);
 
   // flag pole
   const pole = part(new THREE.CylinderGeometry(0.08, 0.1, 9, 10), 0xdddddd, { t: 0.02 });
-  pole.position.set(-6, 4.5, -17); scene.add(pole);
+  pole.position.set(-19, 4.5, -22); scene.add(pole);
   const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.6, 12, 4), new THREE.MeshBasicMaterial({ map: flagTexture(), side: THREE.DoubleSide }));
-  flag.position.set(-4.75, 8.1, -17); scene.add(flag);
+  flag.position.set(-17.75, 8.1, -22); scene.add(flag);
   const flagBase = flag.geometry.attributes.position.array.slice();
 
   // ---- workshops
@@ -82,37 +83,46 @@ export function createCampus(renderer) {
   }
 
   // ---- props: trees, benches, lamps
-  const trees = [[-20, -14], [20, -14], [-22, 6], [22, 6], [-9, 12], [9, 12], [-17, -20], [17, -20], [-26, -4], [26, -4]];
+  const trees = [[-24, -16], [24, -16], [-25, 9], [25, 9], [-10, 15], [10, 15], [-24, -28], [24, -28], [-30, -4], [30, -4]];
   for (const [x, z] of trees) scene.add(makeTree(x, z, 0.8 + Math.random() * 0.5));
   for (const [x, z, r] of [[-5, 6, 0.3], [5, 6, -0.3], [0, 9, 0]]) scene.add(makeBench(x, z, r));
-  for (const [x, z] of [[-9, -12], [9, -12], [-15, 5], [15, 5]]) scene.add(makeLamp(x, z));
+  for (const [x, z] of [[-11, -16], [11, -16], [-17, 8], [17, 8]]) scene.add(makeLamp(x, z));
 
-  // ---- camera motion
-  const state = { t: 0, focus: null, cam: new THREE.Vector3(0, 16, 30), look: new THREE.Vector3(0, 2, -6) };
-  const tmpCam = new THREE.Vector3(), tmpLook = new THREE.Vector3();
-  camera.position.copy(state.cam); camera.lookAt(state.look);
+  // ---- camera: free orbit (drag to look around, pinch / wheel to zoom), slow auto-tour when idle
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true; controls.dampingFactor = 0.08;
+  controls.enablePan = false;
+  controls.minDistance = 9; controls.maxDistance = 75;
+  controls.minPolarAngle = 0.35; controls.maxPolarAngle = 1.38;
+  controls.target.set(0, 2, -6);
+  controls.autoRotate = true; controls.autoRotateSpeed = 0.35;
+  controls.rotateSpeed = 0.7;
+  camera.position.set(0, 17, 30);
+  let idleT = 0, tween = null;
+  controls.addEventListener('start', () => { controls.autoRotate = false; idleT = 0; tween = null; });
+  const state = { t: 0, focus: null };
 
-  function targetFor(t) {
-    if (state.focus) {
-      const d = DEPARTMENTS.find(x => x.id === state.focus);
-      const b = buildings[d.id];
-      const fwd = new THREE.Vector3(Math.sin(d.bina.rot), 0, Math.cos(d.bina.rot));
-      tmpLook.set(d.bina.x, 2.2, d.bina.z);
-      tmpCam.copy(tmpLook).addScaledVector(fwd, 11).add(new THREE.Vector3(Math.sin(t * 0.3) * 1.2, 3.2, 0));
-      b.userData.sign && (b.userData.sign.scale.setScalar(1 + Math.sin(t * 4) * 0.02));
-    } else {
-      const a = Math.sin(t * 0.08) * 0.35;
-      tmpCam.set(Math.sin(a) * 31, 15 + Math.sin(t * 0.13), Math.cos(a) * 31);
-      tmpLook.set(0, 2, -5);
-    }
+  function flyTo(pos, target, dur = 1.0) {
+    tween = { t: 0, dur, p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: target };
+  }
+  function overview() {
+    const portrait = camera.aspect < 1;
+    flyTo(new THREE.Vector3(0, portrait ? 48 : 17, portrait ? 42 : 30), new THREE.Vector3(0, portrait ? -2 : 2, -6));
   }
 
   function update(dt) {
     state.t += dt;
-    targetFor(state.t);
-    const k = 1 - Math.pow(0.04, dt);
-    state.cam.lerp(tmpCam, k); state.look.lerp(tmpLook, k);
-    camera.position.copy(state.cam); camera.lookAt(state.look);
+    if (tween) {
+      tween.t += dt;
+      const k = Math.min(1, tween.t / tween.dur), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+      camera.position.lerpVectors(tween.p0, tween.p1, e);
+      controls.target.lerpVectors(tween.t0, tween.t1, e);
+      if (k >= 1) tween = null;
+    } else if (!state.focus && !controls.autoRotate) {
+      idleT += dt;
+      if (idleT > 8) controls.autoRotate = true;
+    }
+    if (controls.enabled) controls.update(dt);
     // flag wave
     const pa = flag.geometry.attributes.position;
     for (let i = 0; i < pa.count; i++) {
@@ -120,7 +130,7 @@ export function createCampus(renderer) {
       pa.array[i * 3 + 2] = Math.sin(x * 2.2 - state.t * 5) * 0.12 * (x + 1.2) / 2.4;
     }
     pa.needsUpdate = true;
-    // hover pulse
+    // hover / focus glow
     for (const id in buildings) {
       const b = buildings[id];
       const on = id === hoverId || id === state.focus;
@@ -139,11 +149,25 @@ export function createCampus(renderer) {
     return hit ? hit.object.userData.dept : null;
   }
 
-  function resize(w, h) { camera.aspect = w / h; camera.fov = w < h ? 68 : 50; camera.updateProjectionMatrix(); }
+  function resize(w, h) { camera.aspect = w / h; camera.fov = w < h ? 60 : 50; camera.updateProjectionMatrix(); }
 
   return {
     scene, camera, update, resize,
-    focus(id) { state.focus = id; },
+    focus(id) {
+      if (id === state.focus) return;
+      state.focus = id;
+      controls.autoRotate = false;
+      if (!id) { overview(); controls.autoRotate = true; return; }
+      const d = DEPARTMENTS.find(x => x.id === id);
+      const fwd = new THREE.Vector3(Math.sin(d.bina.rot), 0, Math.cos(d.bina.rot));
+      const look = new THREE.Vector3(d.bina.x, 2.6, d.bina.z);
+      const dist = camera.aspect < 1 ? 22 : 13;
+      // portrait: the info panel covers the lower half, so aim the building into the upper half
+      if (camera.aspect < 1) look.y -= 3.5;
+      flyTo(look.clone().addScaledVector(fwd, dist).add(new THREE.Vector3(0, camera.aspect < 1 ? 6 : 4, 0)), look);
+    },
+    setEnabled(on) { controls.enabled = on; },
+    overview,
     hover(x, y) { hoverId = pick(x, y); renderer.domElement.style.cursor = hoverId ? 'pointer' : 'default'; return hoverId; },
     pick,
     dispose() { /* campus is kept alive and reused */ },

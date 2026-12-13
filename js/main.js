@@ -65,9 +65,12 @@ document.querySelectorAll('[data-git]').forEach(b => b.addEventListener('click',
 }));
 
 // ---------------------------------------------------------------- campus picking
-canvas.addEventListener('pointermove', e => { if (active === campus && screen === 'kampus' || screen === 'alan') campus.hover(e.clientX, e.clientY); });
+let downAt = null;
+canvas.addEventListener('pointerdown', e => { downAt = { x: e.clientX, y: e.clientY }; });
+canvas.addEventListener('pointermove', e => { if (active === campus && e.pointerType === 'mouse' && (screen === 'kampus' || screen === 'alan')) campus.hover(e.clientX, e.clientY); });
 canvas.addEventListener('click', e => {
   if (active !== campus || !getProfile() || game) return;
+  if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8) return; // it was a drag (looking around)
   const id = campus.pick(e.clientX, e.clientY);
   if (id) { sfx.click(); show('alan', id); }
 });
@@ -117,7 +120,7 @@ const SCREENS = {
     const p = getProfile();
     return h('div', { class: 'ekran' },
       h('div', { class: 'hub-alt' },
-        h('div', { class: 'hub-ipucu' }, `Merhaba ${p.nick}! Bir atölyeye dokun.`),
+        h('div', { class: 'hub-ipucu' }, `Merhaba ${p.nick}! Bir atölyeye dokun.`, h('small', {}, 'Kampüsü görmek için sürükleyerek çevir, iki parmakla yakınlaştır.')),
         h('div', { class: 'alan-seritleri' }, DEPARTMENTS.map(d => {
           const aktif = d.oyunlar.filter(g => g.durum === 'aktif').length;
           return h('button', { class: 'alan-cip', onclick: () => { sfx.click(); show('alan', d.id); } },
@@ -143,6 +146,7 @@ const SCREENS = {
       h('div', { style: { display: 'flex', gap: '8px', marginTop: '14px' } },
         h('button', { class: 'btn ikincil', onclick: () => { sfx.click(); show('kampus'); } }, '← Kampüs'),
         d.oyunlar.some(g => g.durum === 'aktif') ? h('button', { class: 'btn ikincil', onclick: () => show('skorlar', { game: d.oyunlar[0].id }) }, '🏆 Tablo') : null,
+        d.oyunlar.find(g => g.rehber) ? h('button', { class: 'btn ikincil', onclick: () => show('rehber', d.oyunlar.find(g => g.rehber).id) }, '📘 Rehber') : null,
       ),
     );
     return h('div', { class: 'ekran' }, panel);
@@ -219,6 +223,19 @@ const SCREENS = {
         h('button', { class: 'btn ikincil', onclick: () => show('kampus') }, '← Kampüs'))));
   },
 
+  rehber(gameId) {
+    const found = findGame(gameId);
+    const body = h('div', {}, 'Yükleniyor…');
+    found.game.rehber().then(m => { body.innerHTML = m.REHBER_HTML; });
+    return h('div', { class: 'ekran kaydir' }, h('div', { class: 'kart rehber', style: { margin: '0 auto 30px' } },
+      h('div', { class: 'alt-baslik' }, found.dept.ikon + ' ' + found.dept.ad),
+      h('h2', {}, '📘 ' + found.game.ad + ' Rehberi'),
+      body,
+      h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '14px' } },
+        h('button', { class: 'btn', onclick: () => startGame(gameId) }, 'Oyna'),
+        h('button', { class: 'btn ikincil', onclick: () => show('alan', found.dept.id) }, '← Geri'))));
+  },
+
   sonuc(res) {
     const { gameId, score, stats, ozet, dersler, yeniRozet, haftaSira, rekor } = res;
     const found = findGame(gameId);
@@ -257,6 +274,7 @@ async function startGame(gameId) {
     onFinish: result => endGame(result, performance.now() - startedAt),
   });
   active = game;
+  campus.setEnabled(false);
   resize();
 }
 
@@ -265,6 +283,7 @@ async function endGame(result, durationMs) {
   game.dispose();
   game = null;
   active = campus;
+  campus.setEnabled(true);
   document.body.classList.remove('oyunda');
   resize();
   if (!result) { show('kampus'); return; }
@@ -284,4 +303,5 @@ async function endGame(result, durationMs) {
 }
 
 // ---------------------------------------------------------------- boot
+campus.overview();
 show(getProfile() ? 'kampus' : 'giris');
