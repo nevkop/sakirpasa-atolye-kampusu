@@ -266,3 +266,9 @@ body.dokunmatik .k-btn.besle { display: none; }
 .maske-pencere { position: absolute; left: 50%; top: 47%; width: min(88vw, 1100px); height: min(58vh, 560px); transform: translate(-50%, -50%);
   border-radius: 22px; border: 5px solid #1a1b1f; box-shadow: 0 0 0 200vmax rgba(16,17,20,.97), inset 0 0 50px rgba(0,0,0,.85), inset 0 0 0 2px rgba(255,255,255,.06); }
 .maske-etiket { position: absolute; left: 50%; top: calc(47% + min(29vh, 280px) + 10px); transform: translateX(-50%); font-size: 11px; font-weight: 800; letter-spacing: 1px; color: #6b7078; }
+
+/* setup card as a bottom sheet so the part stays visible above it */
+.ayar-kart.alt { top: auto; bottom: max(10px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-height: 56vh; }
+.ayar-kart.alt .kart { padding: 14px 16px; }
+.ayar-kart.alt h2 { font-size: 20px; }
+.ayar-kart.alt .secenek { padding: 10px 6px; }

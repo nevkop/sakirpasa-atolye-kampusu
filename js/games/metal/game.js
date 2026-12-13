@@ -8,12 +8,12 @@ import { AKIM_TABLOSU_HTML } from './rehber.js';
 
 const S = 0.01;              // world units per mm
 const CELL = 3;              // mm per bead cell
-const V_MIN = 30, V_MAX = 62; // ideal travel speed band (game-time mm/s; real welding is slower)
+const V_MIN = 26, V_MAX = 70; // ideal travel speed band (game-time mm/s; real welding is slower)
 const V_SCALE = 100;          // gauge full scale
 const ARC_FULL = 2.2;         // gauge full scale (× electrode diameter) → arc goes out here
-const ARC_OK = [0.66, 1.36];  // ideal arc length band (× d) ≈ "arc length ≈ core diameter"
+const ARC_OK = [0.6, 1.45];  // ideal arc length band (× d) ≈ "arc length ≈ core diameter"
 const ARC_STICK = 0.3;        // below → electrode sticks
-const BURN = 0.6, FEED = 1.6; // × d per second
+const BURN = 0.35, FEED = 1.4; // × d per second
 const LAT_OK = 4, LAT_MAX = 14; // mm sideways tolerance
 const TEST_PASS = 60;           // seam quality needed to survive the break test
 
@@ -25,7 +25,9 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 60);
   const camBase = { pos: new THREE.Vector3(0, 1.95, 1.95), look: new THREE.Vector3(0, 0.02, 0.1) };
   const camCur = { pos: camBase.pos.clone(), look: camBase.look.clone() };
-  let camShake = 0;
+  let camShake = 0, camT = 0;
+  const FP_LAND = new THREE.Vector3(-0.3, 1.8, 1.6), FP_PORTRAIT = new THREE.Vector3(-0.2, 2.2, 2.05);
+  const HAM_OFF = new THREE.Vector3(-2.15, -1.0, 0), HAM_YAW = new THREE.Euler(0, -0.6, 0);
   camera.position.copy(camBase.pos); camera.lookAt(camBase.look);
 
   // ------------------------------------------------------------ lights
@@ -47,18 +49,35 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
 
   // ------------------------------------------------------------ electrode holder
   const holder = new THREE.Group();
-  const rodMat = toon(0x8a6f4d);
+  const rodMat = new THREE.MeshStandardMaterial({ color: 0x9a8461, roughness: 0.85 });
   const rod = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8), rodMat);
   holder.add(rod);
   const tipGlow = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd080 }));
   holder.add(tipGlow);
+  // electrode holder (pense) ~ real size: jaw + insulated grip + cable; held in a leather glove
   const handle = new THREE.Group();
-  const jaw = part(new THREE.BoxGeometry(0.09, 0.07, 0.06), 0x3a3d45, { t: 0.008 }); handle.add(jaw);
-  const grip = part(new THREE.CylinderGeometry(0.045, 0.05, 0.42, 12), 0xe8a020, { t: 0.01 });
-  grip.position.y = 0.25; handle.add(grip);
-  const cable = part(new THREE.CylinderGeometry(0.025, 0.025, 1.2, 8), 0x15161a, { t: 0.006 });
-  cable.position.y = 1.0; handle.add(cable);
-  holder.add(handle);
+  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x2f3237, metalness: 0.7, roughness: 0.4 });
+  const jaw = part(new THREE.BoxGeometry(0.34, 0.22, 0.26), 0, { mat: darkMetal }); jaw.position.y = 0.08; handle.add(jaw);
+  const lever = part(new THREE.BoxGeometry(0.08, 0.5, 0.08), 0, { mat: darkMetal }); lever.position.set(0.1, 0.42, 0.12); lever.rotation.x = 0.35; handle.add(lever);
+  const grip = part(new THREE.CylinderGeometry(0.15, 0.17, 1.5, 16), 0, { mat: new THREE.MeshStandardMaterial({ color: 0xd08a1c, roughness: 0.55 }) });
+  grip.position.y = 0.95; handle.add(grip);
+  const cable = part(new THREE.CylinderGeometry(0.09, 0.09, 3.2, 10), 0, { mat: new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.6 }) });
+  cable.position.y = 3.3; handle.add(cable);
+  const leather = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.92 });
+  const glove = new THREE.Group();
+  const palm = part(new THREE.BoxGeometry(0.42, 0.62, 0.36), 0, { mat: leather }); palm.position.set(-0.22, 0, 0); glove.add(palm);
+  for (let i = 0; i < 4; i++) {
+    const fing = part(new THREE.CapsuleGeometry(0.075, 0.32, 4, 8), 0, { mat: leather });
+    fing.rotation.x = Math.PI / 2; fing.position.set(0.02, 0.22 - i * 0.15, 0.2); glove.add(fing);
+  }
+  const thumb = part(new THREE.CapsuleGeometry(0.08, 0.3, 4, 8), 0, { mat: leather });
+  thumb.rotation.z = 0.6; thumb.position.set(0.12, 0.3, -0.12); glove.add(thumb);
+  const cuff = part(new THREE.CylinderGeometry(0.3, 0.36, 0.9, 14), 0, { mat: new THREE.MeshStandardMaterial({ color: 0x9a6a38, roughness: 0.95 }) });
+  cuff.rotation.z = Math.PI / 2; cuff.position.set(-0.75, -0.05, 0); glove.add(cuff);
+  glove.position.y = 1.0; handle.add(glove);
+  handle.scale.setScalar(0.6); holder.add(handle);
+  const GRIP_DIR = new THREE.Vector3(0.5, 0.12, 1).normalize(); // grip points back towards the welder (right hand)
+  const arcPoint = new THREE.Vector3();
   holder.visible = false;
   scene.add(holder);
 
@@ -67,7 +86,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     rod.scale.set(d * S / 2, L, d * S / 2);
     rod.position.y = L / 2;
     tipGlow.scale.setScalar(d * S * 0.7);
-    handle.position.y = L + 0.03;
+    handle.position.y = L + 0.02;
   }
 
   // ------------------------------------------------------------ FX: arc glow, sparks, smoke
@@ -160,9 +179,10 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   const input = { down: false, feed: false, x: 0, y: 0, touch: false };
   let maskDown = false;
   // touch screens use relative one-finger control (see rehber.js): right = advance, down = shorten arc
-  let touchMode = matchMedia('(pointer: coarse)').matches;
-  document.body.classList.toggle('dokunmatik', touchMode);
-  const TOUCH_ARC_PX = 170; // finger travel (px) for the whole arc-length scale
+  const touchMode = true; // relative drag control for everyone (user feedback: easier, FPS-like)
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  document.body.classList.toggle('dokunmatik', coarse);
+  const TOUCH_ARC_PX = 250; // drag travel (px) for the whole arc-length scale
 
   // ------------------------------------------------------------ part building
   function buildPart(def) {
@@ -249,24 +269,29 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     grp.add(beadMesh);
     const heat = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 10, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }), 900);
     heat.count = 0; heat.frustumCulled = false; heat.setColorAt(0, new THREE.Color()); grp.add(heat);
+    const slagShell = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 10, 6), new THREE.MeshStandardMaterial({ color: 0x2c2520, metalness: 0.15, roughness: 0.28 }), 900);
+    slagShell.count = 0; slagShell.frustumCulled = false; slagShell.castShadow = true; grp.add(slagShell);
     const spatter = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 6, 4), new THREE.MeshStandardMaterial({ color: 0x3a3c40, metalness: 0.6, roughness: 0.5 }), 400);
     spatter.count = 0; spatter.frustumCulled = false; grp.add(spatter);
     const pores = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 6, 4), new THREE.MeshBasicMaterial({ color: 0x050505 }), 200);
     pores.count = 0; pores.frustumCulled = false; grp.add(pores);
-    return { grp, A, B, seams, beadMesh, heat, spatter, pores };
+    return { grp, A, B, seams, beadMesh, heat, slagShell, spatter, pores };
   }
 
   function startPart() {
     const def = seq[seqIdx++];
     const built = buildPart(def);
     const ed = ELEKTROT[def.elektrot];
+    clearFlakes();
     P = {
       def, ...built, seamIdx: 0, ed,
       chosenAmp: null, chosenAngle: null, ampState: 'ok', angleOk: true,
-      seamResults: [], beadHot: [], beadLocal: [], beadClean: [], electrodeMM: 160, isgHit: false,
+      ampOptions: ampChoices(ed.aralik), angleOptions: shuffleArr(ACI_SECENEKLERI.slice()),
+      seamResults: [], beadHot: [], beadLocal: [], beadClean: [], electrodeMM: 110, isgHit: false,
       yaw: 0, targetYaw: 0, enterT: 0,
     };
     P.grp.position.x = -4;
+    P.groundY = (def.tip === 'bindirme' ? def.kalinlik : def.kalinlik) * S; // flakes land on the bottom plate top
     scene.add(P.grp);
     partEl.innerHTML = '';
     partEl.append(def.ad, h('small', {}, `${def.birlesim} · ${def.kalinlik} mm · Ø${dTxt(def.elektrot)} elektrot`));
@@ -286,14 +311,14 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     const done = () => { if (++answered === 2) setTimeout(() => { setupEl?.remove(); setupEl = null; beginSeam(); }, 900); };
     const ampRow = h('div', { class: 'secenekler' });
     const ampInfo = h('div', { class: 'not' });
-    ed.secenekler.forEach(a => {
+    P.ampOptions.forEach(a => {
       const ok = a >= ed.aralik[0] && a <= ed.aralik[1];
       const b = h('button', { class: 'secenek', onclick: () => {
         if (P.chosenAmp != null) return;
         P.chosenAmp = a;
         P.ampState = ok ? 'ok' : (a < ed.aralik[0] ? 'dusuk' : 'yuksek');
         [...ampRow.children].forEach((c, i) => {
-          const v = ed.secenekler[i]; c.disabled = true;
+          const v = P.ampOptions[i]; c.disabled = true;
           if (v >= ed.aralik[0] && v <= ed.aralik[1]) c.classList.add('dogru'); else if (c === b) c.classList.add('yanlis');
         });
         ampInfo.innerHTML = `Ø${dTxt(def.elektrot)} rutil elektrot için üretici aralığı <b>${ed.aralik[0]}–${ed.aralik[1]} A</b>. Her zaman kutudaki değere bak.`;
@@ -305,14 +330,14 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     });
     const angRow = h('div', { class: 'secenekler' });
     const angInfo = h('div', { class: 'not' });
-    ACI_SECENEKLERI.forEach(a => {
+    P.angleOptions.forEach(a => {
       const ok = a === def.aci;
       const b = h('button', { class: 'secenek', onclick: () => {
         if (P.chosenAngle != null) return;
         P.chosenAngle = a; P.angleOk = ok;
         [...angRow.children].forEach((c, i) => {
           c.disabled = true;
-          if (ACI_SECENEKLERI[i] === def.aci) c.classList.add('dogru'); else if (c === b) c.classList.add('yanlis');
+          if (P.angleOptions[i] === def.aci) c.classList.add('dogru'); else if (c === b) c.classList.add('yanlis');
         });
         angInfo.innerHTML = def.aci === 45 ? 'Köşe dikişinde elektrot iki parçanın arasındaki açıyı ikiye böler: <b>45°</b>.' : 'Düz alın dikişinde elektrot parçaya <b>dik (90°)</b> tutulur.';
         if (ok) { sfx.dogru(); addScore(100); } else { sfx.yanlis(); G.setupWrong++; addDefect('aci'); }
@@ -320,7 +345,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       } }, `${a}°`, h('small', {}, a === 45 ? 'eğik' : 'dik'));
       angRow.append(b);
     });
-    setupEl = h('div', { class: 'ayar-kart' }, h('div', { class: 'kart' },
+    setupEl = h('div', { class: 'ayar-kart alt' }, h('div', { class: 'kart' },
       h('div', { class: 'alt-baslik' }, `Parça ${G.parts + 1} · ${def.birlesim}`),
       h('h2', {}, def.ad),
       h('p', { style: { margin: '4px 0' } }, def.aciklama),
@@ -376,7 +401,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   function marker(text, color, p) {
     const tex = textTexture(text, { w: 256, h: 96, bg: color, size: 56 });
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-    sp.scale.set(0.26, 0.1, 1); sp.position.copy(p).add(new THREE.Vector3(0, 0.1, 0.16));
+    sp.scale.set(0.17, 0.064, 1); sp.position.copy(p).add(new THREE.Vector3(0, 0.07, 0.12));
     sp.renderOrder = 10; scene.add(sp);
     return sp;
   }
@@ -434,7 +459,6 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     if (e.button === 2) { input.feed = true; feedBtn.classList.add('basili'); return; }
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     input.down = true; input.touch = e.pointerType !== 'mouse';
-    if (touchMode !== input.touch) { touchMode = input.touch; document.body.classList.toggle('dokunmatik', touchMode); resize(window.innerWidth, window.innerHeight); }
     input.x = e.clientX; input.y = e.clientY;
     if (G.phase === 'curuf' && P) { chipAt(e.clientX, e.clientY); return; }
     try { cv.setPointerCapture(e.pointerId); } catch {}
@@ -474,7 +498,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   function startHint() {
     if (!maskDown) return 'Önce <b>MASKE</b>yi indir' + (touchMode ? '.' : ' (M).');
     return touchMode
-      ? 'Ekrana bas ve tut. Parmağını <b>sağa</b> kaydır, elektrot eridikçe hafif <b>aşağı</b> indir.'
+      ? 'Basılı tut ve <b>sağa</b> sürükle. Elektrot eridikçe hafif <b>aşağı</b> indir' + (coarse ? '.' : ' ya da <b>Boşluk</b> ile besle.')
       : 'Yeşil <b>BAŞLA</b> noktasından basılı tutup sürükle. Ark uzarsa <b>BESLE</b> (Boşluk).';
   }
   function updateMask() {
@@ -571,11 +595,11 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       setElectrodeLength(P.electrodeMM, d);
       if (W.arc < ARC_STICK) { // stuck
         W.arcOn = false; W.stuck = 0.9; arcSound.stop(); updateMask(); sfx.yapisma(); addDefect('yapisma');
-        bigText('YAPIŞTI!', 'kotu', touchMode ? 'Ark çok kısaldı. Parmağını bu kadar indirme.' : 'Ark çok kısaldı. Elektrodu kopar, beslemeyi azalt.', 900);
+        bigText('YAPIŞTI!', 'kotu', touchMode ? 'Ark çok kısaldı. Bu kadar aşağı inme.' : 'Ark çok kısaldı. Elektrodu kopar, beslemeyi azalt.', 900);
         markCells(W.s - 6, W.s + 6, 'yapisma', 0.6);
       } else if (W.arc >= ARC_FULL) { // arc goes out
         W.arcOn = false; arcSound.stop(); updateMask(); W.needRestrike = true;
-        bigText('ARK SÖNDÜ', 'kotu', touchMode ? 'Ark çok uzadı. Parmağını kaldırıp yeniden bas.' : 'Ark çok uzadı. BESLE ile elektrodu yaklaştır, tekrar bas.', 1100);
+        bigText('ARK SÖNDÜ', 'kotu', touchMode ? 'Ark çok uzadı. Bırakıp yeniden bas.' : 'Ark çok uzadı. BESLE ile elektrodu yaklaştır, tekrar bas.', 1100);
         addDefect('uzunArk');
       } else {
         deposit(W.s, pr.s, dt);
@@ -597,6 +621,9 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     const tipPos = target.clone().addScaledVector(axis, gap + (W.sm.fillet ? 2 * S : 0));
     holder.position.lerp(tipPos, W.arcOn ? 1 : 0.5);
     holder.quaternion.setFromUnitVectors(up, axis);
+    // grip direction in world space, expressed in the holder's local frame
+    handle.quaternion.copy(holder.quaternion).invert().multiply(new THREE.Quaternion().setFromUnitVectors(up, GRIP_DIR));
+    arcPoint.copy(target);
     tipGlow.material.color.set(W.arcOn ? 0xfff3c0 : 0x5a3a20);
     // ----- arc FX
     const arcP = target.clone(); arcP.y += 1.5 * S;
@@ -624,11 +651,11 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     // ----- gauges
     setGauge(gSpeed, W.v / V_SCALE, W.arcOn ? `${Math.round(W.v)}` : '–', W.arcOn ? speedLabel(W.v) : '');
     setGauge(gArc, (W.arcOn || W.stuck > 0 ? W.arc : 0) / ARC_FULL, W.arcOn ? `${(W.arc * d).toFixed(1).replace('.', ',')} mm` : '–', W.arcOn ? `hedef ≈ ${dTxt(d)} mm` : '');
-    if (W.arcOn && W.arc > ARC_OK[1] + 0.25) hint(touchMode ? 'Ark uzuyor! Parmağını biraz <b>aşağı</b> kaydır.' : 'Ark uzuyor! <b>BESLE</b> (Boşluk / sağ tık) ile elektrodu yaklaştır.');
-    else if (W.arcOn && W.arc < ARC_OK[0] - 0.12) hint(touchMode ? 'Ark çok kısa! Parmağını biraz <b>yukarı</b> al, yoksa <b>yapışır</b>.' : 'Ark çok kısa! Beslemeyi bırak, yoksa <b>yapışır</b>.');
+    if (W.arcOn && W.arc > ARC_OK[1] + 0.25) hint(touchMode ? 'Ark uzuyor! Biraz <b>aşağı</b> indir' + (coarse ? '.' : ' ya da <b>Boşluk</b> ile besle.') : 'Ark uzuyor! <b>BESLE</b> (Boşluk / sağ tık) ile elektrodu yaklaştır.');
+    else if (W.arcOn && W.arc < ARC_OK[0] - 0.12) hint(touchMode ? 'Ark çok kısa! Biraz <b>yukarı</b> al, yoksa <b>yapışır</b>.' : 'Ark çok kısa! Beslemeyi bırak, yoksa <b>yapışır</b>.');
     else if (W.arcOn && Math.abs(W.lat) > LAT_OK * 1.8) hint('Dikiş hattından kayıyorsun. <b>Çizgiyi</b> takip et.');
     else if (W.arcOn) hint(null);
-    else if (W.needRestrike) hint(touchMode ? 'Ark söndü. Parmağını kaldır, <b>yeniden bas</b>.' : 'Ark söndü. Bıraktığın yerden <b>tekrar bas</b>.');
+    else if (W.needRestrike) hint(touchMode ? 'Ark söndü. Bırakıp <b>yeniden bas</b>.' : 'Ark söndü. Bıraktığın yerden <b>tekrar bas</b>.');
   }
 
   function speedLabel(v) { return v < V_MIN ? 'yavaş' : v > V_MAX ? 'hızlı' : 'iyi'; }
@@ -698,7 +725,8 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     const idx = P.beadMesh.count++;
     if (idx >= 900) { P.beadMesh.count = 900; return; }
     P.beadMesh.setMatrixAt(idx, m4);
-    P.beadMesh.setColorAt(idx, SLAG);
+    P.beadMesh.setColorAt(idx, CLEAN);
+    P.slagShell.setMatrixAt(idx, m4.clone().multiply(new THREE.Matrix4().makeScale(1.1, 1.3, 1.12))); P.slagShell.count = idx + 1; P.slagShell.instanceMatrix.needsUpdate = true;
     P.beadMesh.instanceMatrix.needsUpdate = true; P.beadMesh.instanceColor.needsUpdate = true;
     const hm = m4.clone().multiply(new THREE.Matrix4().makeScale(1.12, 1.12, 1.12));
     P.heat.setMatrixAt(idx, hm); P.heat.count = idx + 1;
@@ -842,10 +870,10 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
         h('li', { html: '<b>Ayar:</b> Parçaya göre akımı ve elektrot açısını seç.' }),
         h('li', { html: '<b>Maske:</b> Ark yakmadan önce <b>MASKE</b>yi indir (M). Yoksa Bülent gelir, puan yarıya iner.' }),
         touchMode
-          ? h('li', { html: '<b>Kaynak (telefon):</b> Ekrana bas ve tut. Parmağını <b>sağa</b> kaydırınca elektrot dikiş boyunca ilerler, <b>sabit hızla</b> git.' })
+          ? h('li', { html: '<b>Kaynak:</b> Kaynakçının gözünden bakıyorsun. Basılı tut (fare ya da parmak) ve <b>sağa</b> sürükle: elektrot dikiş boyunca ilerler. <b>Sabit hızla</b> git.' })
           : h('li', { html: '<b>Kaynak:</b> Yeşil noktadan basılı tut, çizgi boyunca <b>sabit hızla</b> sürükle.' }),
         touchMode
-          ? h('li', { html: '<b>Ark boyu:</b> Elektrot eridikçe ark uzar. Parmağını hafif <b>aşağı</b> indirerek yaklaştır, fazla inersen yapışır. Yani parmak <b>sağ-aşağı çapraz</b> gider.' })
+          ? h('li', { html: '<b>Ark boyu:</b> Elektrot eridikçe ark yavaşça uzar. Ara ara hafif <b>aşağı</b> indirerek yaklaştır, fazla inersen yapışır.' + (coarse ? '' : ' Bilgisayarda <b>Boşluk</b> tuşu da besler.') })
           : h('li', { html: '<b>Ark boyu:</b> Elektrot eridikçe ark uzar. <b>BESLE</b> (Boşluk / sağ tık / sarı tuş) ile yaklaştır, ama yapıştırma!' }),
         h('li', { html: '<b>Cüruf:</b> Her dikişten sonra cüruf kabuğunu <b>çekiçle vurarak</b> kır. Temizlenmeden test yapılmaz.' }),
       ),
@@ -860,7 +888,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   // ------------------------------------------------------------ main update
   let lastTick = 99;
   function update(dt) {
-    const timed = ['giris', 'ayar', 'donus', 'kaynak', 'bekle', 'curuf'].includes(G.phase);
+    const timed = ['ayar', 'donus', 'kaynak', 'bekle', 'curuf'].includes(G.phase);
     if (timed) {
       G.time -= dt; G.elapsed += dt;
       const sec = Math.ceil(Math.max(0, G.time));
@@ -875,7 +903,10 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
         P.enterT += dt;
         const k = Math.min(1, P.enterT / 0.6);
         P.grp.position.x = -4 * (1 - easeOut(k));
-        if (k >= 1) openSetup();
+        if (k >= 1) { G.phase = 'incele'; P.lookT = 0; bigText(P.def.ad, 'sari', P.def.birlesim + ' · ' + P.def.kalinlik + ' mm', 1300); }
+      } else if (G.phase === 'incele') {
+        P.lookT += dt;
+        if (P.lookT > 1.5) openSetup();
       } else if (G.phase === 'donus') {
         const dy = P.targetYaw - P.grp.rotation.y;
         P.grp.rotation.y += Math.sign(dy) * Math.min(Math.abs(dy), dt * 4.5);
@@ -909,14 +940,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       if (sparkLife[i] <= 0) sparkPos[i * 3 + 1] = -99;
     }
     sparkGeo.attributes.position.needsUpdate = true;
-    for (let i = 0; i < NC; i++) {
-      if (chipLife[i] <= 0) continue;
-      chipLife[i] -= dt; chipVel[i * 3 + 1] -= 9.8 * dt * 0.5;
-      chipPos[i * 3] += chipVel[i * 3] * dt; chipPos[i * 3 + 1] += chipVel[i * 3 + 1] * dt; chipPos[i * 3 + 2] += chipVel[i * 3 + 2] * dt;
-      if (chipPos[i * 3 + 1] < 0.001) { chipPos[i * 3 + 1] = 0.001; chipVel[i * 3] = chipVel[i * 3 + 1] = chipVel[i * 3 + 2] = 0; }
-      if (chipLife[i] <= 0) chipPos[i * 3 + 1] = -99;
-    }
-    chipGeo.attributes.position.needsUpdate = true;
+    flakeStep(dt);
     for (const k of smokes) {
       if (k.life <= 0) continue;
       k.life -= dt;
@@ -926,14 +950,28 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       if (k.life <= 0) k.s.visible = false;
     }
 
-    // camera: gentle follow of the arc + shake
-    const follow = W && G.phase === 'kaynak' ? holder.position : null;
-    const tp = camBase.pos.clone(), tl = camBase.look.clone();
-    if (follow) {
-      if (touchMode) { tp.x += follow.x * 0.95; tl.x += follow.x; tl.z += (follow.z - 0.1) * 0.3; }
+    // camera: first person (welder's eyes) while welding / chipping, inspection view otherwise
+    camT += dt;
+    let tp, tl;
+    const portrait = camera.aspect < 1;
+    if (G.phase === 'kaynak' && W && W.started) {
+      tp = arcPoint.clone().add(portrait ? FP_PORTRAIT : FP_LAND);
+      tl = arcPoint.clone().add(new THREE.Vector3(0.12, 0, -0.02));
+      tp.x += Math.sin(camT * 0.9) * 0.012; tp.y += Math.sin(camT * 1.3) * 0.01; // breathing
+    } else if (G.phase === 'kaynak' && W) {
+      const p0 = W.wpts[0];
+      tp = p0.clone().add(portrait ? FP_PORTRAIT : FP_LAND); tl = p0.clone().add(new THREE.Vector3(0.12, 0, -0.02));
+    } else if (G.phase === 'curuf' && P?.chipCenter) {
+      tp = P.chipCenter.clone().add(new THREE.Vector3(-0.3, portrait ? 2.3 : 1.9, portrait ? 2.1 : 1.7));
+      tl = P.chipCenter.clone();
+    } else {
+      const a = (G.phase === 'incele' || G.phase === 'ayar' || G.phase === 'giris') ? Math.sin(camT * 0.4) * 0.3 : 0;
+      tp = camBase.pos.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), a);
+      tl = camBase.look.clone();
+      if (G.phase === 'ayar') tl.z += portrait ? 1.0 : 0.55; // push the part to the upper half, above the card
     }
     if (G.phase === 'test') { tp.add(new THREE.Vector3(0.6, 0.1, 0.5)); }
-    const k = 1 - Math.pow(0.02, dt);
+    const k = 1 - Math.pow(0.015, dt);
     camCur.pos.lerp(tp, k); camCur.look.lerp(tl, k);
     camera.position.copy(camCur.pos);
     if (camShake > 0) { camShake -= dt; camera.position.x += (Math.random() - 0.5) * camShake * 0.08; camera.position.y += (Math.random() - 0.5) * camShake * 0.08; }
@@ -965,21 +1003,50 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   // ------------------------------------------------------------ slag chipping (cüruf kırma)
   const hammer = new THREE.Group();
   {
-    const handleM = part(new THREE.CylinderGeometry(0.012, 0.014, 0.28, 10), 0, { mat: new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.7 }) });
-    handleM.position.y = 0.14; hammer.add(handleM);
-    const headM = part(new THREE.BoxGeometry(0.16, 0.022, 0.022), 0, { mat: new THREE.MeshStandardMaterial({ color: 0x3a3d42, metalness: 0.8, roughness: 0.35 }) });
-    headM.position.y = 0.285; hammer.add(headM);
-    const tip = part(new THREE.ConeGeometry(0.013, 0.05, 4), 0, { mat: headM.material });
-    tip.rotation.z = Math.PI / 2; tip.position.set(-0.1, 0.285, 0); hammer.add(tip);
+    // chipping hammer ~ real size (head ≈ 150 mm, handle ≈ 250 mm); origin = chisel edge, head vertical
+    const steelH = new THREE.MeshStandardMaterial({ color: 0x50555d, metalness: 0.85, roughness: 0.32 });
+    const head = part(new THREE.BoxGeometry(0.11, 1.15, 0.11), 0, { mat: steelH }); head.position.set(0, 0.78, 0); hammer.add(head);
+    const chisel = part(new THREE.CylinderGeometry(0.055, 0.012, 0.22, 4), 0, { mat: steelH }); chisel.position.set(0, 0.11, 0); chisel.scale.set(1, 1, 0.35); hammer.add(chisel);
+    const spike = part(new THREE.ConeGeometry(0.06, 0.3, 8), 0, { mat: steelH }); spike.position.set(0, 1.5, 0); hammer.add(spike);
+    const handleM = part(new THREE.CylinderGeometry(0.045, 0.05, 2.3, 12), 0, { mat: new THREE.MeshStandardMaterial({ color: 0x9a6a33, roughness: 0.7 }) });
+    handleM.rotation.z = -Math.PI / 2; handleM.position.set(1.2, 1.0, 0); hammer.add(handleM);
+    const hammerGlove = glove.clone(); hammerGlove.position.set(2.15, 0.0, 0); hammerGlove.rotation.set(0, 0, -Math.PI / 2); hammerGlove.scale.setScalar(0.9); hammer.add(hammerGlove);
+    // pivot the swing around the hand: outer group sits at the hand, geometry offset so the tip is at the inner origin
+    const hamInner = new THREE.Group();
+    while (hammer.children.length) hamInner.add(hammer.children[0]);
+    hamInner.position.copy(HAM_OFF); hammer.add(hamInner);
   }
   hammer.visible = false; scene.add(hammer);
-  const chipGeo = new THREE.BufferGeometry();
-  const NC = 160, chipPos = new Float32Array(NC * 3), chipVel = new Float32Array(NC * 3), chipLife = new Float32Array(NC);
-  for (let i = 0; i < NC; i++) chipPos[i * 3 + 1] = -99;
-  chipGeo.setAttribute('position', new THREE.BufferAttribute(chipPos, 3));
-  const chips = new THREE.Points(chipGeo, new THREE.PointsMaterial({ size: 0.012, color: 0x2a2622 }));
-  chips.frustumCulled = false; scene.add(chips);
-  let chipIdx = 0;
+  // slag flakes: little glassy shards that break off, tumble and stay on the plate
+  const NF = 260;
+  const flakes = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x2c2520, metalness: 0.15, roughness: 0.3 }), NF);
+  flakes.count = 0; flakes.frustumCulled = false; flakes.castShadow = true; scene.add(flakes);
+  const F = []; // { p, v, r, rv, sz, rest }
+  let flakeIdx = 0;
+  const fm4 = new THREE.Matrix4(), fq = new THREE.Quaternion(), fe = new THREE.Euler();
+  function spawnFlake(p, ground) {
+    const i = flakeIdx++ % NF;
+    const a = Math.random() * Math.PI * 2, sp = 0.15 + Math.random() * 0.5;
+    F[i] = { p: p.clone(), v: new THREE.Vector3(Math.cos(a) * sp, 0.5 + Math.random() * 0.8, Math.sin(a) * sp),
+      r: new THREE.Vector3(Math.random() * 6, Math.random() * 6, Math.random() * 6), rv: new THREE.Vector3((Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30),
+      sz: new THREE.Vector3((1.5 + Math.random() * 2.5) * S, (0.4 + Math.random() * 0.5) * S, (1.2 + Math.random() * 2) * S), ground, rest: false };
+    flakes.count = Math.max(flakes.count, i + 1);
+  }
+  function flakeStep(dt) {
+    let any = false;
+    for (let i = 0; i < flakes.count; i++) {
+      const k = F[i]; if (!k) continue;
+      if (!k.rest) {
+        k.v.y -= 9.8 * dt * 0.55; k.p.addScaledVector(k.v, dt); k.r.addScaledVector(k.rv, dt);
+        if (k.p.y < k.ground) { k.p.y = k.ground; k.v.multiplyScalar(0.3); k.v.y = Math.abs(k.v.y) * 0.3; k.rv.multiplyScalar(0.4); if (k.v.length() < 0.05) { k.rest = true; k.r.x = 0; k.r.z = 0; } }
+        any = true;
+      }
+      fq.setFromEuler(fe.set(k.r.x, k.r.y, k.r.z));
+      fm4.compose(k.p, fq, k.sz); flakes.setMatrixAt(i, fm4);
+    }
+    if (any || flakes.count) flakes.instanceMatrix.needsUpdate = true;
+  }
+  function clearFlakes() { flakes.count = 0; F.length = 0; flakeIdx = 0; }
 
   function startChipping() {
     G.phase = 'curuf';
@@ -990,7 +1057,8 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     if (maskDown) { maskDown = false; updateMask(); }
     const total = P.chipRange[1] - P.chipRange[0];
     if (total <= 0) return afterChipping();
-    bigText('CÜRUFU KIR!', 'sari', touchMode ? 'Dikişin üstüne dokunarak çekiçle vur' : 'Dikişin üstüne tıklayarak çekiçle vur', 1300);
+    bigText('CÜRUFU KIR!', 'sari', coarse ? 'Dikişin üstüne dokunarak çekiçle vur' : 'Dikişin üstüne tıklayarak çekiçle vur', 1300);
+    P.chipCenter = P.beadLocal[Math.floor((P.chipRange[0] + P.chipRange[1]) / 2)].clone().applyMatrix4(P.grp.matrixWorld);
     hint('Çekiçle <b>dikişe vur</b>, cüruf kabuğunu kır. (Maske kalktı, gözlük takılı.)');
   }
 
@@ -1007,41 +1075,40 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       const d = ray.ray.distanceToPoint(wp) / S;
       if (d < bestD) { bestD = d; best = i; }
     }
-    const reach = touchMode ? 40 : 22; // mm
+    const reach = coarse ? 45 : 30; // mm
     if (best < 0 || bestD > reach) { sfx.click(); return; }
     const center = new THREE.Vector3().copy(P.beadLocal[best]);
     let n = 0;
     for (let i = P.chipRange[0]; i < P.chipRange[1]; i++) {
       if (P.beadClean[i]) continue;
-      if (P.beadLocal[i].distanceTo(center) / S <= 15) { P.beadClean[i] = true; P.beadMesh.setColorAt(i, CLEAN); n++; }
+      if (P.beadLocal[i].distanceTo(center) / S <= 13) { P.beadClean[i] = true; P.slagShell.setMatrixAt(i, ZERO); n++; }
     }
-    P.beadMesh.instanceColor.needsUpdate = true;
+    P.slagShell.instanceMatrix.needsUpdate = true;
     const hitW = center.clone().applyMatrix4(P.grp.matrixWorld);
-    hammer.visible = true; hammer.position.copy(hitW); P.swing = 0.18;
+    hammer.visible = true; hammer.position.copy(hitW).sub(HAM_OFF.clone().applyEuler(HAM_YAW)); P.swing = 0.22; P.chipCenter = hitW.clone();
+    camShake = 0.12;
     sfx.cip();
-    for (let i = 0; i < (n ? 18 : 4); i++) {
-      const j = chipIdx++ % NC;
-      chipPos[j * 3] = hitW.x; chipPos[j * 3 + 1] = hitW.y + 0.004; chipPos[j * 3 + 2] = hitW.z;
-      const a = Math.random() * Math.PI * 2, sp = 0.3 + Math.random() * 0.7;
-      chipVel[j * 3] = Math.cos(a) * sp; chipVel[j * 3 + 1] = 0.6 + Math.random() * 0.9; chipVel[j * 3 + 2] = Math.sin(a) * sp;
-      chipLife[j] = 0.8;
-    }
+    const ground = (P.groundY ?? hitW.y) + 0.004;
+    for (let i = 0; i < (n ? 2 + Math.ceil(n * 0.6) : 1); i++) spawnFlake(hitW.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.08, 0.02, (Math.random() - 0.5) * 0.05)), ground);
+    for (let i = 0; i < 5; i++) emitSpark(hitW, 0.4);
     let clean = 0;
     for (let i = P.chipRange[0]; i < P.chipRange[1]; i++) if (P.beadClean[i]) clean++;
     if (clean / (P.chipRange[1] - P.chipRange[0]) >= 0.85) {
-      for (let i = P.chipRange[0]; i < P.chipRange[1]; i++) { P.beadClean[i] = true; P.beadMesh.setColorAt(i, CLEAN); }
-      P.beadMesh.instanceColor.needsUpdate = true;
+      for (let i = P.chipRange[0]; i < P.chipRange[1]; i++) { if (!P.beadClean[i] && i % 4 === 0) { const lw = P.beadLocal[i].clone().applyMatrix4(P.grp.matrixWorld); spawnFlake(lw, (P.groundY ?? lw.y) + 0.004); } P.beadClean[i] = true; P.slagShell.setMatrixAt(i, ZERO); }
+      P.slagShell.instanceMatrix.needsUpdate = true;
       P.chipDoneT = 0.5;
       bigText('TEMİZ!', 'iyi', '', 600);
     }
   }
 
   function chipStep(dt) {
+    // swing: raised → strike (fast) → recoil
     if (P.swing > 0) {
       P.swing -= dt;
-      const k = Math.max(0, P.swing / 0.18);
-      hammer.rotation.set(0, 0.6, -0.2 - Math.sin(k * Math.PI) * 0.9);
-    } else hammer.rotation.set(0, 0.6, -0.2);
+      const k = 1 - Math.max(0, P.swing / 0.22); // 0..1
+      const a = k < 0.45 ? THREE.MathUtils.lerp(-0.6, 0, k / 0.45) : Math.sin((k - 0.45) / 0.55 * Math.PI) * -0.3;
+      hammer.rotation.set(0, -0.6, a);
+    } else hammer.rotation.set(0, -0.6, -0.6);
     if (P.chipDoneT != null) {
       P.chipDoneT -= dt;
       if (P.chipDoneT <= 0) { P.chipDoneT = null; afterChipping(); }
@@ -1049,7 +1116,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   }
 
   function afterChipping() {
-    hammer.visible = false; hint(null);
+    hammer.visible = false; hint(null); P.chipCenter = null;
     if (P.seamIdx < P.seams.length) {
       bigText('DİKİŞ TAMAM', 'sari', 'Parça çevriliyor…', 900);
       G.phase = 'bekle';
@@ -1083,10 +1150,10 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   function resize(w, hgt) {
     camera.aspect = w / hgt;
     const portrait = w < hgt;
-    camera.fov = portrait ? 55 : 42;
+    camera.fov = portrait ? 62 : 50;
     // keep the whole work piece (≈2.7 units wide incl. markers) in frame on narrow screens
     const hHalf = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
-    const dist = touchMode ? Math.max(1.6, 0.75 / Math.tan(hHalf)) : Math.max(2.75, 1.4 / Math.tan(hHalf));
+    const dist = Math.max(2.6, 1.35 / Math.tan(hHalf));
     camBase.pos.set(0, dist * 0.72, dist * 0.69);
     camera.updateProjectionMatrix();
   }
@@ -1110,6 +1177,8 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
         return W.wpts.map(p => { const v = p.clone().project(camera); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; });
       },
       arc: () => W ? W.arc : null,
+      ampOk: () => P ? P.ampOptions.findIndex(a => a >= P.ed.aralik[0] && a <= P.ed.aralik[1]) : -1,
+      angOk: () => P ? P.angleOptions.indexOf(P.def.aci) : -1,
       slagScreen() {
         if (!P || G.phase !== 'curuf') return [];
         const r = renderer.domElement.getBoundingClientRect(); const out = [];
@@ -1123,8 +1192,17 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
 }
 
 // ------------------------------------------------------------------ helpers
-const SLAG = new THREE.Color(0.11, 0.095, 0.085);
-const CLEAN = new THREE.Color(0.3, 0.315, 0.34);
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+function shuffleArr(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+// one value inside the manufacturer range (not always the middle), one clearly too low, one clearly too high
+function ampChoices([lo, hi]) {
+  const r5 = v => Math.round(v / 5) * 5;
+  const good = r5(lo + 10 + Math.random() * (hi - lo - 20));
+  const low = Math.max(30, r5(lo - 15 - Math.random() * 20));
+  const high = r5(hi + 15 + Math.random() * 35);
+  return shuffleArr([low, good, high]);
+}
+const CLEAN = new THREE.Color(0.16, 0.165, 0.18);
 function P0len(def) { return def.boy ? def.boy + Math.round((Math.random() - 0.5) * 40 / 10) * 10 : 0; } // ±20 mm variety
 function dTxt(d) { return (d % 1 ? String(d) : d.toFixed(1)).replace(".", ","); }
 function easeOut(k) { return 1 - Math.pow(1 - k, 3); }
