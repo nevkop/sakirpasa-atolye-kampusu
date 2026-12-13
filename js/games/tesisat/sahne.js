@@ -151,15 +151,15 @@ export function buildScene(scene, renderer) {
   hs('l-batarya', 'Batarya', -2.2, 1.1, -2.24, 'lavabo');
   hs('l-gider', 'Lavabo gideri', -2.2, 0.88, -2.2, 'lavabo');
   // angle valves + flex hoses
-  const valves = [];
+  const valves = [], valveGroups = [], valveParts = [];
   for (const dx of [-0.16, 0.16]) {
-    const g = new THREE.Group(); g.position.set(-2.2 + dx, 0.42, -2.45); counter.add(g);
-    cyl(0.014, 0.06, CHROME(), 0, 0, 0.03, g).rotation.x = Math.PI / 2;
-    cyl(0.016, 0.05, CHROME(), 0, 0.03, 0.05, g);
+    const g = new THREE.Group(); g.position.set(-2.2 + dx, 0.42, -2.45); counter.add(g); valveGroups.push(g);
+    const vb1 = cyl(0.014, 0.06, CHROME(), 0, 0, 0.03, g); vb1.rotation.x = Math.PI / 2;
+    const vb2 = cyl(0.016, 0.05, CHROME(), 0, 0.03, 0.05, g);
     const handle = new THREE.Group(); handle.position.set(0, 0, 0.07); g.add(handle);
     const hd = box(0.05, 0.016, 0.012, M(dx < 0 ? 0x2f6fd6 : 0xd63a2f, { roughness: 0.4 }), 0, 0, 0, handle);
     const hose = cyl(0.007, 0.45, M(0xb9bfc6, { metalness: 0.7, roughness: 0.5 }), dx * 0.4, 0.27, -0.02, g); hose.rotation.z = -dx * 0.3;
-    valves.push(handle);
+    valves.push(handle); valveParts.push(vb1, vb2, handle);
   }
   hs('l-aramusluk', 'Ara musluklar', -2.2, 0.43, -2.38, 'lavabo-alt');
   // siphon (bottle trap style) + wall drain
@@ -179,13 +179,14 @@ export function buildScene(scene, renderer) {
   const kombi = new THREE.Group(); kombi.position.set(-0.3, 1.65, -2.35); room.add(kombi);
   const kWhite = M(0xf7f7f5, { roughness: 0.35 });
   box(0.42, 0.7, 0.3, kWhite, 0, 0, 0, kombi);
-  box(0.42, 0.12, 0.005, M(0x2a2d33, { roughness: 0.3 }), 0, -0.24, 0.151, kombi);
+  const kStrip = box(0.42, 0.12, 0.005, M(0x2a2d33, { roughness: 0.3 }), 0, -0.24, 0.151, kombi);
   const disp = canvasPlane(0.17, 0.07, 256, 104);
   disp.mesh.position.set(0.04, -0.235, 0.155); kombi.add(disp.mesh);
   const resetBtn = cyl(0.012, 0.01, M(0xd63a2f, { roughness: 0.3 }), -0.15, -0.235, 0.155, kombi); resetBtn.rotation.x = Math.PI / 2;
   // manometer dial
   const dial = canvasPlane(0.07, 0.07, 160, 160);
   dial.mesh.position.set(0.15, -0.235, 0.158); kombi.add(dial.mesh);
+  const bezel = cyl(0.038, 0.006, CHROME(), 0.15, -0.235, 0.154, kombi, 28); bezel.rotation.x = Math.PI / 2;
   {
     const g = dial.ctx; g.fillStyle = '#f4f4f0'; g.beginPath(); g.arc(80, 80, 78, 0, Math.PI * 2); g.fill();
     g.lineWidth = 6; g.strokeStyle = '#333'; g.stroke();
@@ -210,9 +211,9 @@ export function buildScene(scene, renderer) {
   const gasLever = new THREE.Group(); gasLever.position.set(0, 0, 0.02); gasValve.add(gasLever);
   box(0.07, 0.012, 0.014, M(0xf2c230, { roughness: 0.4 }), 0.03, 0, 0.005, gasLever);
   // heating isolation valves (red / blue) on the outer pipes
-  const isoLevers = [];
+  const isoLevers = [], isoGroups = [];
   for (const [x, col] of [[-0.15, 0xd63a2f], [0.15, 0x2f6fd6]]) {
-    const g = new THREE.Group(); g.position.set(x, -0.5, 0.02); kombi.add(g);
+    const g = new THREE.Group(); g.position.set(x, -0.5, 0.02); kombi.add(g); isoGroups.push(g);
     cyl(0.016, 0.045, BRASS(), 0, 0, 0, g);
     const l = new THREE.Group(); l.position.set(0, 0, 0.02); g.add(l);
     box(0.06, 0.012, 0.014, M(col, { roughness: 0.4 }), 0, 0.025, 0.005, l).rotation.z = Math.PI / 2;
@@ -239,7 +240,7 @@ export function buildScene(scene, renderer) {
   const rad = new THREE.Group(); rad.position.set(1.8, 0.45, -2.42); room.add(rad);
   const radM = M(0xf5f5f2, { roughness: 0.4 });
   for (let i = 0; i < 22; i++) box(0.055, 0.56, 0.1, radM, -0.7 + i * 0.0667, 0, 0, rad);
-  box(1.5, 0.03, 0.08, radM, 0, 0.29, 0, rad); box(1.5, 0.03, 0.08, radM, 0, -0.29, 0, rad);
+  const radTop = box(1.5, 0.03, 0.08, radM, 0, 0.29, 0, rad), radBot = box(1.5, 0.03, 0.08, radM, 0, -0.29, 0, rad);
   const bleed = cyl(0.012, 0.03, CHROME(), 0.76, 0.25, 0.03, rad); bleed.rotation.z = Math.PI / 2;
   const trv = cyl(0.025, 0.08, M(0xffffff), -0.8, -0.22, 0.05, rad);
   hs('p-ust', 'Peteğin üstü', 1.8, 0.7, -2.36, 'petek');
@@ -270,7 +271,7 @@ export function buildScene(scene, renderer) {
   const acCable = cyl(0.005, 0.32, M(0xf0f0f0), -3.47, 2.15, 0.9, room);
   // remote on a wall holder
   box(0.02, 0.17, 0.06, M(0xffffff), -3.48, 1.35, 1.1, room);
-  box(0.025, 0.14, 0.045, M(0xe8e8e8), -3.46, 1.37, 1.1, room);
+  const remote = box(0.025, 0.14, 0.045, M(0xe8e8e8), -3.46, 1.37, 1.1, room);
   hs('a-panel', 'Ön panel', -3.26, 2.3, 0.3, 'klima');
   hs('a-filtre', 'Filtreler', -3.25, 2.34, 0.3, 'klima-ic');
   hs('a-ic', 'Üfleme ağzı', -3.27, 2.18, 0.3, 'klima');
@@ -295,11 +296,12 @@ export function buildScene(scene, renderer) {
   for (let i = 0; i < 3; i++) { const bl = box(0.01, 0.17, 0.06, M(0x555a60), 0, 0, 0, fan); bl.rotation.x = i * Math.PI * 2 / 3; bl.position.set(0, Math.cos(i * 2.09) * 0.08, Math.sin(i * 2.09) * 0.08); }
   box(0.31, 0.06, 0.8, M(0xdedbd2), 0, -0.3, 0, odu);
   const label = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), new THREE.MeshBasicMaterial({ map: textTexture('R32', { w: 256, h: 128, bg: '#ffffff', fg: '#1f4fa0', size: 64, stroke: null, border: '#888' }) }));
-  label.rotation.y = -Math.PI / 2; label.position.set(-0.152, 0.17, 0.25); odu.add(label);
+  label.rotation.y = -Math.PI / 2; label.position.set(-0.155, 0.17, 0.25); odu.add(label);
+  const labelBack = box(0.004, 0.088, 0.168, M(0xffffff), -0.152, 0.17, 0.25, odu);
   // service valves + flare joints on the front-right
   const flare = [];
   for (const [i, y] of [[1, -0.08], [2, -0.18]]) {
-    const v = cyl(0.016, 0.06, BRASS(), -0.18, y, 0.33, odu, 6); v.rotation.z = Math.PI / 2;
+    const v = cyl(0.017, 0.04, BRASS(), -0.18, y, 0.34, odu, 6); v.rotation.x = Math.PI / 2;
     const p = cyl(i === 1 ? 0.007 : 0.01, 0.9, pipeM, -0.18, y, 0.8, odu); p.rotation.x = Math.PI / 2;
     flare.push(v);
   }
@@ -347,19 +349,19 @@ export function buildScene(scene, renderer) {
   const st = {};
   const tw = {
     needle: tween(v => { needle.rotation.z = -(-225 + v / 4 * 270 + 90) * Math.PI / 180; }, 1.4, 5),
-    gas: tween(v => { gasLever.rotation.z = (1 - v) * Math.PI / 2; }, 0, 6), // 0 open (lever parallel to the pipe), 1 closed
-    iso: tween(v => { for (const l of isoLevers) l.rotation.z = v * Math.PI / 2; }, 0, 6),
-    ara: tween(v => { for (const l of valves) l.rotation.z = v * Math.PI / 2; }, 0, 6),
-    lever: tween(v => { lever.position.y = 0.25 + v * 0.25; lever.position.z = v * 0.25; lever.rotation.x = v * 1.2; lever.visible = v < 0.98; }, 0, 5),
+    gas: tween(v => { gasLever.rotation.z = (1 - v) * Math.PI / 2; }, 0, 3.5), // 0 open (lever parallel to the pipe), 1 closed
+    iso: tween(v => { for (const l of isoLevers) l.rotation.z = v * Math.PI / 2; }, 0, 3.5),
+    ara: tween(v => { for (const l of valves) l.rotation.z = v * Math.PI / 2; }, 0, 3.5),
+    lever: tween(v => { lever.position.y = 0.25 + v * 0.12; lever.position.z = v * 0.1; lever.rotation.x = v * 0.9; lever.visible = v < 0.98; }, 0, 2.6),
     cart: tween(v => { cartridge.position.y = 0.26 + v * 0.05; cartridge.rotation.y = v * 6; }, 0, 6),
     sifon: tween(v => { bottle.position.y = -v * 0.2; nut.rotation.y = v * 5; }, 0, 5),
     rakor: tween(v => { rakorNut.position.y = -0.66 - v * 0.03; rakorNut.rotation.y = v * 5; }, 0, 6),
-    panel: tween(v => { panel.rotation.z = v * 1.15; }, 0, 4),
-    filt: tween(v => { filters.position.x = v * 0.35; filters.position.y = -v * 0.12; }, 0, 4),
-    plug: tween(v => { plug.position.x = -3.46 + v * 0.07; }, 0, 6),
+    panel: tween(v => { panel.rotation.z = v * 1.15; }, 0, 3),
+    filt: tween(v => { filters.position.x = v * 0.35; filters.position.y = -v * 0.12; }, 0, 3),
+    plug: tween(v => { plug.position.x = -3.46 + v * 0.07; }, 0, 3.5),
     reset: tween(v => { resetBtn.position.z = 0.155 - v * 0.006; }, 0, 14),
-    flare1: tween(v => { flare[0].rotation.x = v * 3; }, 0, 6),
-    flare2: tween(v => { flare[1].rotation.x = v * 3; }, 0, 6),
+    flare1: tween(v => { flare[0].rotation.y = v * 3; }, 0, 6),
+    flare2: tween(v => { flare[1].rotation.y = v * 3; }, 0, 6),
   };
   function drawDisplay(text, color = '#7dffa0', sub = '') {
     const g = disp.ctx; g.fillStyle = '#0d1418'; g.fillRect(0, 0, 256, 104);
@@ -459,8 +461,84 @@ export function buildScene(scene, renderer) {
     }
   }
 
+  // ------------------------------------------------------------ hotspot → objects, close-up camera, turn axis
+  const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+  const link = (id, objs, o = {}) => Object.assign(HS[id], { objs }, o);
+  link('l-kol', [lever], { cam: [0, 0.7, 1], dist: 0.3 });
+  link('l-kartus', [cartridge], { cam: [0, 1, 0.75], dist: 0.28, axis: V3(0, 1, 0) });
+  link('l-batarya', [fauc], { cam: [0, 0.45, 1], dist: 0.45 });
+  link('l-gider', [drainRing], { cam: [0, 1, 0.55], dist: 0.4 });
+  link('l-aramusluk', valveParts, { cam: [0, 0.3, 1], dist: 0.42 });
+  link('l-sifon', [nut, bottle], { cam: [0, 0.3, 1], dist: 0.36, axis: V3(0, 1, 0) });
+  link('k-ekran', [kStrip], { cam: [0, 0, 1], dist: 0.34 });
+  link('k-mano', [bezel], { cam: [0, 0, 1], dist: 0.22 });
+  link('k-reset', [resetBtn], { cam: [0, 0, 1], dist: 0.24 });
+  link('k-dolum', [fillKnob], { cam: [0, -0.15, 1], dist: 0.26 });
+  link('k-gaz', [gasValve], { cam: [0, 0.1, 1], dist: 0.28 });
+  link('k-altvana', isoGroups, { cam: [0, 0.1, 1], dist: 0.42 });
+  link('k-rakor', [rakorNut], { cam: [0, 0.55, 1], dist: 0.28, axis: V3(0, 1, 0) });
+  link('k-emniyet', [safety], { cam: [0, 0, 1], dist: 0.36 });
+  link('p-ust', [radTop], { cam: [0, 0.35, 1], dist: 0.75 });
+  link('p-alt', [radBot], { cam: [0, 0.2, 1], dist: 0.75 });
+  link('p-purjor', [bleed], { cam: [0.75, 0.3, 1], dist: 0.26, axis: V3(1, 0, 0) });
+  link('a-panel', [panel], { cam: [1, -0.15, 0], dist: 0.62 });
+  link('a-filtre', [filters], { cam: [1, 0.05, 0], dist: 0.5 });
+  link('a-ic', [louver], { cam: [1, -0.35, 0], dist: 0.5 });
+  link('a-fis', [plug], { cam: [1, 0, 0.25], dist: 0.26 });
+  link('a-kumanda', [remote], { cam: [1, 0, 0], dist: 0.3 });
+  link('a-dis', [flare[0], flare[1], port], { cam: [-1, 0.35, 0.45], dist: 0.38 });
+  link('a-rakor1', [flare[0]], { cam: [-1, 0.4, 0.55], dist: 0.26, axis: V3(0, 0, 1) });
+  link('a-rakor2', [flare[1]], { cam: [-1, 0.4, 0.55], dist: 0.26, axis: V3(0, 0, 1) });
+  link('a-servis', [port], { cam: [-1, 0.3, 0.3], dist: 0.28 });
+  link('a-etiket', [labelBack], { cam: [-1, 0, 0], dist: 0.3 });
+
+  const _b = new THREE.Box3(), _b2 = new THREE.Box3();
+  function focusPoint(id) {
+    const hs = HS[id];
+    if (!hs.objs?.length) return hs.pos.clone();
+    _b.makeEmpty();
+    for (const o of hs.objs) { o.updateWorldMatrix(true, true); _b2.setFromObject(o); _b.union(_b2); }
+    return _b.getCenter(new THREE.Vector3());
+  }
+  function meshesOf(id) {
+    const out = [];
+    for (const o of HS[id]?.objs || []) o.traverse(m => { if (m.isMesh && !m.userData.hull && m.geometry.type !== 'PlaneGeometry') out.push(m); });
+    return out;
+  }
+  // House-Flipper-like outline: an inverted hull (back faces, slightly bigger) around each mesh of a hotspot
+  const hullMat = new THREE.MeshBasicMaterial({ color: 0xdff2ff, side: THREE.BackSide, toneMapped: false });
+  const hulls = {};
+  function hullsOf(id) {
+    if (hulls[id]) return hulls[id];
+    return (hulls[id] = meshesOf(id).map(m => {
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      const hm = new THREE.Mesh(m.geometry, hullMat);
+      hm.userData = { hull: true, size: m.geometry.boundingBox.getSize(new THREE.Vector3()), c: m.geometry.boundingBox.getCenter(new THREE.Vector3()) };
+      hm.visible = false; hm.castShadow = false; hm.receiveShadow = false; hm.raycast = () => {};
+      m.add(hm); return hm;
+    }));
+  }
+  let lit = [];
+  function setHighlight(ids) {
+    for (const hm of lit) hm.visible = false;
+    lit = [];
+    for (const id of ids || []) if (HS[id]) for (const hm of hullsOf(id)) { hm.visible = true; lit.push(hm); }
+  }
+  const _wp = new THREE.Vector3(), _ws = new THREE.Vector3();
+  function updateOutline(camPos, time) {
+    hullMat.color.setHSL(0.56, 1, 0.82 + Math.sin(time * 5) * 0.1);
+    for (const hm of lit) {
+      const m = hm.parent; m.getWorldPosition(_wp); m.getWorldScale(_ws);
+      const w = THREE.MathUtils.clamp(_wp.distanceTo(camPos) * 0.011, 0.0022, 0.016);
+      const { size: sz, c } = hm.userData;
+      const k = (a, sc) => { const d = Math.max(a, 0.002); return (d + 2 * w / Math.max(sc, 1e-3)) / d; };
+      const kx = k(sz.x, _ws.x), ky = k(sz.y, _ws.y), kz = k(sz.z, _ws.z);
+      hm.scale.set(kx, ky, kz); hm.position.set(c.x * (1 - kx), c.y * (1 - ky), c.z * (1 - kz));
+    }
+  }
+
   return {
-    HS, VIEWS, st, reset, setups, actions, update, setPressure, drawScale, drawDisplay,
+    HS, VIEWS, st, reset, focusPoint, meshesOf, setHighlight, updateOutline, setups, actions, update, setPressure, drawScale, drawDisplay,
     spray(at, sec = 1.2) { st.sprayAt = at.clone(); st.spray = sec; },
     setBleed(n) { st.bleed = n; },
     setDust(k) { filterMats.forEach(m => m.opacity = 0.9 * k); },
@@ -470,7 +548,7 @@ export function buildScene(scene, renderer) {
     foamPuff(p, small = false) { for (let i = 0; i < (small ? 2 : 10); i++) emit(puffs, tmp.copy(p).add(tv.set((Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.04, 0.02)), tv.set((Math.random() - 0.5) * 0.2, 0.05 + Math.random() * 0.1, 0.15), small ? 0.4 : 0.7); },
     turnPart(id, a) {
       if (id === 'l-kartus') cartridge.rotation.y = a; else if (id === 'l-sifon') nut.rotation.y = a;
-      else if (id === 'k-rakor') rakorNut.rotation.y = a; else if (id === 'a-rakor1') flare[0].rotation.x = a; else if (id === 'a-rakor2') flare[1].rotation.x = a;
+      else if (id === 'k-rakor') rakorNut.rotation.y = a; else if (id === 'a-rakor1') flare[0].rotation.y = a; else if (id === 'a-rakor2') flare[1].rotation.y = a;
     },
   };
 }

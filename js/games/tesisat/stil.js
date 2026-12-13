@@ -54,6 +54,21 @@ body.servis .rapor .hud-kutu { font-weight: 500; }
 body.servis .rapor h4 { font-size: 14px; }
 body.servis .rapor .kalite { font: 700 26px ui-monospace, Consolas, monospace; }
 body.servis .rapor .kusur { font-size: 12px; font-weight: 500; color: #d5dbe3; }
+body.servis .eylem { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(max(8px, env(safe-area-inset-bottom)) + 138px); display: flex; align-items: center; gap: 10px; background: rgba(14,17,22,.82); border: 1px solid rgba(255,255,255,.16); border-radius: 999px; padding: 5px 18px 5px 5px; color: #fff; pointer-events: none; animation: servisGir .2s ease-out; white-space: nowrap; }
+body.servis .eylem .ikon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: rgba(255,255,255,.07); overflow: hidden; }
+body.servis .eylem svg { width: 44px; height: 44px; transform: rotate(-90deg); }
+body.servis .eylem .iz { fill: none; stroke: rgba(255,255,255,.22); stroke-width: 4; }
+body.servis .eylem .dolu { fill: none; stroke: #7fd3ff; stroke-width: 4; stroke-linecap: round; }
+body.servis .eylem b { display: block; font: 700 15px/1.15 "Segoe UI", system-ui, sans-serif; }
+body.servis .eylem small { display: block; font: 500 12px/1.2 "Segoe UI", system-ui, sans-serif; color: #aeb8c4; }
+body.servis .eylem .ok { font: 800 19px/1 "Segoe UI", system-ui, sans-serif; color: #7fd3ff; letter-spacing: -3px; display: inline-block; }
+body.servis .eylem.sag .ok { animation: kaySag 1.1s ease-in-out infinite; }
+body.servis .eylem.sol .ok { animation: kaySol 1.1s ease-in-out infinite; }
+body.servis .eylem.ov .ok { animation: kayOv .7s ease-in-out infinite alternate; }
+@keyframes kaySag { 0% { transform: translateX(-7px); opacity: .2; } 60% { opacity: 1; } 100% { transform: translateX(7px); opacity: 0; } }
+@keyframes kaySol { 0% { transform: translateX(7px); opacity: .2; } 60% { opacity: 1; } 100% { transform: translateX(-7px); opacity: 0; } }
+@keyframes kayOv { from { transform: translateX(-6px); } to { transform: translateX(6px); } }
+body.servis .geri-btn { position: absolute; left: 8px; bottom: calc(max(8px, env(safe-area-inset-bottom)) + 142px); pointer-events: auto; background: rgba(14,17,22,.8); color: #eef1f5; border: 1px solid rgba(255,255,255,.2); border-radius: 10px; padding: 10px 13px; font: 600 14px "Segoe UI", system-ui, sans-serif; cursor: pointer; }
 .gozluk-cerceve { position: fixed; inset: 0; z-index: 25; pointer-events: none; opacity: 0; transition: opacity .3s; background:
   radial-gradient(ellipse 46% 40% at 28% 50%, transparent 82%, rgba(20,24,30,.55) 92%, rgba(20,24,30,.85) 100%),
   radial-gradient(ellipse 46% 40% at 72% 50%, transparent 82%, rgba(20,24,30,.55) 92%, rgba(20,24,30,.85) 100%); }

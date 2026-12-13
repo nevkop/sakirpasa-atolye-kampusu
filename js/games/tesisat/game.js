@@ -1,21 +1,33 @@
 // Tesisat · Acil Servis — single-player time attack: service calls one after another.
-// Each call: inspect → diagnose → repair steps (tap, hold, turn, scrub, pick part) with İSG checks.
+// Each call: inspect → diagnose → repair steps with İSG checks.
+// Interaction (House Flipper style, phone first): outlined parts → tap → camera moves close to the part →
+// the work is done there with only three gestures: press-and-hold, swipe left/right, scrub left-right.
+// The part (and the tool on it) animates in place.
 import * as THREE from 'three';
 import { h, fmt, BULENT_SVG } from '../../core/ui.js';
 import { sfx, sfx2, LoopNoise } from '../../core/audio.js';
 import { GOREVLER, ALETLER, gorevSirasi, shuffle } from './gorevler.js';
 import { buildScene, VIEWS } from './sahne.js';
-import { createHands } from './eller.js';
+import { createProps } from './aletler3d.js';
 import { SERVIS_CSS, IKONLAR } from './stil.js';
 
 const val = (x, v) => (typeof x === 'function' ? x(v) : x);
 const bar = p => p.toFixed(1).replace('.', ',');
+const ARM = 0.45;      // s after arriving at a close-up before a gesture counts
+const PRESS = 0.5;     // s of press-and-hold for a single action
+const TIKLA_AD = {
+  reset: 'Kombiyi resetle', gazAc: 'Gaz vanasını aç', araKapat: 'Ara muslukları kapat', araAc: 'Ara muslukları aç',
+  kolSok: 'Kolu çıkar', suAc: 'Suyu aç', altKapat: 'Vanaları kapat', altAc: 'Vanaları aç', fisCek: 'Fişi çek', fisTak: 'Fişi tak',
+  panelAc: 'Paneli aç', filtreCikar: 'Filtreleri çıkar', filtreTak: 'Filtreleri tak', kopuk: 'Köpük sık',
+};
+const TUT_AD = { basinc: 'Dolum musluğu açık kalır', hava: 'Pürjör açık kalır', vakum: 'Pompa çalışır', sarj: 'Gaz akar' };
+const RING = '<svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="18" class="iz"/><circle cx="22" cy="22" r="18" class="dolu" pathLength="100" stroke-dasharray="0 100"/></svg>';
 
 export function createGame({ renderer, env, profile, config, onExit, onFinish }) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xa9d3f2);
   if (env) { scene.environment = env; scene.environmentIntensity = 0.5; }
-  const camera = new THREE.PerspectiveCamera(60, 1, 0.03, 60);
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.02, 60);
   const hemi = new THREE.HemisphereLight(0xfff4e2, 0x6b5a48, 1.0); scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff0d8, 1.6);
   sun.position.set(3, 5, 2); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
@@ -26,32 +38,39 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   const styleEl = document.createElement('style'); styleEl.id = 'servis-css'; styleEl.textContent = SERVIS_CSS; document.head.append(styleEl);
   document.body.classList.add('servis');
   const D = buildScene(scene, renderer);
-  const hands = createHands(camera, scene);
+  const P = createProps(scene);
   const goggles = h('div', { class: 'gozluk-cerceve' });
   const HS = D.HS;
   const coarse = matchMedia('(pointer: coarse)').matches;
 
   // ------------------------------------------------------------ camera
-  const cam = { pos: new THREE.Vector3(...VIEWS.oda.pos), look: new THREE.Vector3(...VIEWS.oda.look) };
+  const V = (a) => new THREE.Vector3(...a);
+  const cam = { pos: V(VIEWS.oda.pos), look: V(VIEWS.oda.look) };
   const camT = { pos: cam.pos.clone(), look: cam.look.clone() };
-  let viewId = 'oda', focusIds = [];
-  // fly to a named view; with focus hotspots the camera re-aims so they sit in frame (fully on narrow screens)
-  let closeUp = false;
-  function flyTo(id, focus = focusIds, close = closeUp) {
-    viewId = id; focusIds = focus || []; closeUp = close;
-    const v = VIEWS[id];
-    const look = new THREE.Vector3(...v.look), pos = new THREE.Vector3(...v.pos);
-    const off = pos.clone().sub(look);
-    const fs = focusIds.filter(f => HS[f] && HS[f].gorus === id || HS[f]);
-    if (fs.length) {
-      const c = new THREE.Vector3(); fs.forEach(f => c.add(HS[f].pos)); c.multiplyScalar(1 / fs.length);
+  let camMode = { type: 'area', view: 'oda', ids: [] };
+  function flyArea(view, ids = []) {
+    camMode = { type: 'area', view, ids };
+    const v = VIEWS[view];
+    const look = V(v.look), off = V(v.pos).sub(look);
+    if (ids.length) {
+      const c = new THREE.Vector3(); ids.forEach(f => c.add(D.focusPoint(f))); c.multiplyScalar(1 / ids.length);
       look.lerp(c, camera.aspect < 1 ? 1 : 0.4);
     }
     if (camera.aspect < 1) off.multiplyScalar(1.3); // portrait: step back a little
-    // working on a part: lean in so it is within arm's reach (the hand can really touch it)
-    if (closeUp && fs.length) { const maxD = camera.aspect < 1 ? 0.62 : 0.55; if (off.length() > maxD) off.setLength(maxD); }
     camT.look.copy(look); camT.pos.copy(look).add(off);
   }
+  function focusDir(id) {
+    const hs = HS[id];
+    if (hs.cam) return V(hs.cam).normalize();
+    return V(VIEWS[hs.gorus].pos).sub(D.focusPoint(id)).normalize();
+  }
+  function flyFocus(id) {
+    camMode = { type: 'focus', id };
+    const c = D.focusPoint(id);
+    const d = (HS[id].dist || 0.32) * (camera.aspect < 1 ? 1.4 : 1);
+    camT.look.copy(c); camT.pos.copy(c).addScaledVector(focusDir(id), d);
+  }
+  function reaim() { if (camMode.type === 'focus') flyFocus(camMode.id); else flyArea(camMode.view, camMode.ids); }
 
   // ------------------------------------------------------------ HUD
   const hud = h('div', { class: 'hud servis-hud' });
@@ -72,6 +91,8 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   gaugeStrip.append(gaugeNeedle);
   const gaugeTitle = h('span', {}, '');
   const gaugeEl = h('div', { class: 'olcer servis-olcer', style: { display: 'none' } }, h('div', { class: 'baslik' }, gaugeTitle, gaugeVal), gaugeStrip);
+  const actEl = h('div', { class: 'eylem', style: { display: 'none' } });
+  const backBtn = h('button', { class: 'geri-btn', style: { display: 'none' }, onclick: () => unfocus() }, '‹ Geri');
   const beltEl = h('div', { class: 'alet-kemeri' });
   const toolBtns = {};
   for (const a of ALETLER) {
@@ -79,7 +100,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     toolBtns[a.id] = b; beltEl.append(b);
   }
   const diagBtn = h('button', { class: 'teshis-btn', style: { display: 'none' }, onclick: () => openDiagnosis() }, 'Teşhis koy');
-  hud.append(hintEl, chipsEl, infoEl, centerEl, reportEl, gaugeEl, diagBtn, beltEl);
+  hud.append(hintEl, chipsEl, infoEl, centerEl, reportEl, gaugeEl, actEl, backBtn, diagBtn, beltEl);
   const flash = h('div', { class: 'flas' });
   document.body.append(flash, goggles, hud);
   let cardEl = null;
@@ -103,6 +124,17 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     }
   }
   function setGauge(k, txt) { gaugeNeedle.style.left = `${Math.max(0, Math.min(1, k)) * 100}%`; gaugeVal.innerHTML = txt; }
+  let ringEl = null;
+  // action prompt above the tool belt: 'tut' (hold, with a progress ring), 'sol' / 'sag' (swipe), 'ov' (scrub)
+  function prompt(kind, label = '') {
+    if (!kind) { actEl.style.display = 'none'; ringEl = null; return; }
+    actEl.style.display = ''; actEl.className = 'eylem ' + kind;
+    const icon = kind === 'tut' ? RING : kind === 'sol' ? '<span class="ok">‹‹‹</span>' : kind === 'sag' ? '<span class="ok">›››</span>' : '<span class="ok">‹ ›</span>';
+    const verb = kind === 'tut' ? 'Basılı tut' : kind === 'sol' ? 'Sola kaydır' : kind === 'sag' ? 'Sağa kaydır' : 'Sağa sola kaydır';
+    actEl.innerHTML = `<div class="ikon">${icon}</div><div class="yazi"><b>${verb}</b><small>${label}</small></div>`;
+    ringEl = actEl.querySelector('.dolu');
+  }
+  function ring(k) { ringEl?.setAttribute('stroke-dasharray', `${Math.round(Math.max(0, Math.min(1, k)) * 100)} 100`); }
 
   // ------------------------------------------------------------ state
   let recent = []; try { recent = JSON.parse(localStorage.getItem('servis_son') || '[]'); } catch {}
@@ -119,36 +151,29 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   const waterSnd = new LoopNoise({ freq: 700, type: 'bandpass', q: 0.6, gain: 0.25 });
   const pumpSnd = new LoopNoise({ freq: 220, type: 'lowpass', gain: 0.3 });
 
-  // hotspot markers
-  const ringTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); g.strokeStyle = 'rgba(255,255,255,.95)'; g.lineWidth = 6; g.beginPath(); g.arc(64, 64, 52, 0, Math.PI * 2); g.stroke(); g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 2; g.beginPath(); g.arc(64, 64, 57, 0, Math.PI * 2); g.stroke(); g.fillStyle = 'rgba(255,255,255,.95)'; g.beginPath(); g.arc(64, 64, 6, 0, Math.PI * 2); g.fill(); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
-  const markers = {};
-  for (const id in HS) {
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex, depthTest: false, transparent: true }));
-    sp.position.copy(HS[id].pos); sp.scale.setScalar(0.06); sp.visible = false; sp.renderOrder = 20; scene.add(sp);
-    markers[id] = sp;
-  }
-  let active = []; // hotspot ids currently interactive
-  function setActive(ids) { active = ids; for (const id in markers) markers[id].visible = ids.includes(id); }
   function screenOf(id) {
     const r = renderer.domElement.getBoundingClientRect();
-    const v = HS[id].pos.clone().project(camera);
+    const v = D.focusPoint(id).project(camera);
     return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height, behind: v.z > 1 };
   }
-  const _ray = new THREE.Raycaster(), _ndc = new THREE.Vector2(), _pl = new THREE.Plane();
-  function worldUnder(x, y, ref) {
+  const _ray = new THREE.Raycaster(), _ndc = new THREE.Vector2();
+  // tap → which outlined part? raycast on the part meshes first, then a generous screen-distance fallback
+  function pick(x, y, ids) {
+    if (!ids?.length) return null;
     const r = renderer.domElement.getBoundingClientRect();
     _ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     _ray.setFromCamera(_ndc, camera);
-    const n = camera.getWorldDirection(new THREE.Vector3()).negate();
-    _pl.setFromNormalAndCoplanarPoint(n, ref);
-    const out = new THREE.Vector3();
-    return _ray.ray.intersectPlane(_pl, out) ? out : ref.clone();
-  }
-  function nearest(x, y, ids, maxPx = coarse ? 70 : 48) {
     let best = null, bd = Infinity;
+    for (const id of ids) {
+      const hit = _ray.intersectObjects(D.meshesOf(id), false)[0];
+      if (hit && hit.distance < bd) { bd = hit.distance; best = id; }
+    }
+    if (best) return best;
+    bd = coarse ? 60 : 42;
     for (const id of ids) { const s = screenOf(id); if (s.behind) continue; const d = Math.hypot(s.x - x, s.y - y); if (d < bd) { bd = d; best = id; } }
-    return bd <= maxPx ? best : null;
+    return best;
   }
+  function turnSign(id) { const ax = HS[id].axis; return ax && ax.dot(focusDir(id)) < 0 ? -1 : 1; }
 
   // ------------------------------------------------------------ jobs
   function startJob() {
@@ -157,8 +182,9 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     const v = def.degisken();
     J = { def, v, step: -1, kalite: 100, isgHit: false, t0: G.elapsed, diagWrong: 0, notes: [] };
     D.reset(); D.setups[def.id]?.(v);
-    tool = null; refreshBelt(); hands.setTool(null); hands.release(); goggles.classList.remove('acik');
-    setActive([]); gauge('', false); hint(null); chipsEl.innerHTML = ''; diagBtn.style.display = 'none';
+    tool = null; refreshBelt(); goggles.classList.remove('acik'); P.hide();
+    D.setHighlight([]); gauge('', false); hint(null); prompt(null); backBtn.style.display = 'none';
+    chipsEl.innerHTML = ''; diagBtn.style.display = 'none';
     G.phase = 'cagri';
     jobEl.innerHTML = `${def.ad}<small>${def.yer}</small>`;
     sfx2.telefon();
@@ -169,7 +195,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       h('p', { class: 'musteri' }, `“${def.musteri}”`)));
     document.body.append(cardEl);
     const first = Object.keys(def.incele(v))[0];
-    flyTo(HS[first].gorus, [first], false);
+    flyArea(HS[first].gorus, []);
     J.callT = 0;
   }
 
@@ -178,23 +204,24 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     G.phase = 'teshis';
     const notes = J.def.incele(J.v);
     J.inspected = new Set();
+    J.inspectIds = Object.keys(notes);
     chipsEl.innerHTML = '';
-    for (const id of Object.keys(notes)) {
+    for (const id of J.inspectIds) {
       const c = h('button', { class: 'cip', onclick: () => inspect(id) }, HS[id].ad);
       c.dataset.id = id; chipsEl.append(c);
     }
-    setActive(Object.keys(notes));
+    D.setHighlight(J.inspectIds);
     diagBtn.style.display = '';
-    hint('Önce <b>incele</b>: parlayan yerlere ya da aşağıdaki kartlara dokun. Sonra <b>teşhis koy</b>.');
+    hint('Önce <b>incele</b>: çerçeveli parçalara ya da aşağıdaki kartlara dokun. Sonra <b>teşhis koy</b>.');
   }
   function inspect(id) {
     if (G.phase !== 'teshis') return;
     const notes = J.def.incele(J.v);
-    flyTo(HS[id].gorus, [id], false);
+    flyFocus(id);
     J.inspected.add(id);
     chipsEl.querySelector(`[data-id="${id}"]`)?.classList.add('bakildi');
     sfx.click();
-    info(`<b>${HS[id].ad}:</b> ${notes[id]}`, 2600);
+    info(`<b>${HS[id].ad}:</b> ${notes[id]}`, 2800);
   }
   function openDiagnosis() {
     if (G.phase !== 'teshis') return;
@@ -226,58 +253,85 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   function startRepair() {
     chipsEl.innerHTML = ''; diagBtn.style.display = 'none'; infoEl.style.display = 'none';
     G.phase = 'adim';
-    J.step = -1; nextStep();
+    J.step = 0; enterStep();
   }
   function stepDef(i) { return J.def.adimlar[i]; }
-  function targets(sd) { const t = val(sd.hedef, J.v); return t == null ? [] : Array.isArray(t) ? t : [t]; }
+  function targets(sd) { const t = sd && val(sd.hedef, J.v); return t == null ? [] : Array.isArray(t) ? t : [t]; }
+  const ACTION = ['tikla', 'tut', 'cevir', 'temizle'];
 
-  function nextStep() {
-    J.step++;
-    gauge('', false); S = null;
+  // set up J.step: area view with the target parts outlined (or stay close if we are already at the right part)
+  function enterStep() {
+    gauge('', false); prompt(null); P.hide(); backBtn.style.display = 'none';
     if (J.step >= J.def.adimlar.length) return finishJob();
     const sd = stepDef(J.step);
-    S = { sd, t: 0 };
-    let shown = sd;
-    let ids = targets(sd);
-    if (sd.guvenlik) {
-      // the safety step is not announced: the hint shows the next step, both targets are live
+    const here = camMode.type === 'focus' ? camMode.id : null;
+    S = { sd, t: 0, focus: null, armT: 0, acc: 0, wrong: 0, thr: 0, tw: 0, dirt: 1, sp: 0, press: 0 };
+    let shown = sd, ids = targets(sd);
+    if (sd.guvenlik) { // the safety step is not announced: the hint shows the next step, both are live
       const nx = stepDef(J.step + 1);
-      shown = nx;
-      ids = ids.concat(targets(nx));
+      shown = nx; ids = ids.concat(targets(nx));
     }
-    flyTo(sd.gorus || viewId, sd.dogruHedef ? ids : ids.slice(0, sd.guvenlik ? 2 : 1), !sd.guvenlik && sd.tip !== 'alet' && sd.tip !== 'sec');
-    setActive(ids);
-    hint(val(shown.ipucu, J.v) || (shown.tip === 'alet' ? 'Bu iş için <b>doğru aleti</b> seç.' : ''));
-    if (sd.tip === 'tut') setupHold(sd);
-    if (sd.tip === 'cevir') { gauge(sd.tork ? 'Sıkma' : (sd.yon === 'sik' ? 'Sıkma' : 'Gevşetme'), true, sd.tork ? [72, 89, 89] : [0, 100, 100]); setGauge(0, sd.yon === 'sik' ? '↻ sağa' : '↺ sola'); S.acc = 0; S.wrong = 0; }
-    if (sd.tip === 'temizle') { gauge('Temizlik', true, [95, 100, 100]); S.dirt = 1; setGauge(0, '%0'); }
-    if (sd.tip === 'sec') openPick(sd);
+    S.ids = ids; S.hintHtml = val(shown.ipucu, J.v) || (shown.tip === 'alet' ? 'Bu iş için <b>doğru aleti</b> seç.' : '');
+    hint(S.hintHtml);
     beltEl.classList.toggle('vurgu', sd.tip === 'alet' && !sd.guvenlik);
+    if (sd.tip === 'sec') { D.setHighlight([]); openPick(sd); return; }
+    if (sd.tip === 'alet' && !sd.guvenlik) { D.setHighlight([]); if (!here) flyArea(sd.gorus || camMode.view, []); return; }
+    if (here && !sd.guvenlik && ACTION.includes(sd.tip) && ids.includes(here)) { focus(here); S.armT = ARM; return; }
+    D.setHighlight(ids);
+    flyArea(sd.gorus || camMode.view, ids.slice(0, sd.dogruHedef ? 2 : 1));
+    if (ids.length) hint(S.hintHtml + `<br><small>Çerçeveli parçaya <b>dokun</b>.</small>`);
   }
 
-  // hand reaches the part first, the device reacts when the hand gets there
-  const REACH_KIND = { fisCek: 'cek', kolSok: 'cek', filtreCikar: 'cek', reset: 'bas', panelAc: 'bas', fisTak: 'bas', filtreTak: 'bas', suAc: 'cevir', kopuk: 'sprey' };
-  function reachThen(id, fn) {
-    if (!S) return;
-    S.busy = true;
-    const kind = REACH_KIND[S.sd.anim] || 'cevir';
-    hands.reach(HS[id].pos, kind, kind === 'sprey' ? 0.5 : 0.3);
-    setTimeout(() => { if (S) S.busy = false; fn(); }, kind === 'sprey' ? 420 : 300);
+  // close-up on a part; the step's gesture works anywhere on the screen from here
+  function focus(id) {
+    const sd = S.sd;
+    S.focus = id; S.armT = 0; S.gesture = false;
+    flyFocus(id); D.setHighlight([id]);
+    backBtn.style.display = '';
+    hint(val(sd.ipucu, J.v) || S.hintHtml);
+    P.hide();
+    if (sd.tip === 'tikla') prompt('tut', TIKLA_AD[sd.anim] || HS[id].ad);
+    else if (sd.tip === 'tut') {
+      setupHold(sd); prompt('tut', TUT_AD[sd.model] || '');
+      if (sd.model === 'hava') P.show('key', D.focusPoint(id), HS[id].axis, focusDir(id));
+    } else if (sd.tip === 'cevir') {
+      gauge(sd.yon === 'sik' ? 'Sıkma' : 'Gevşetme', true, sd.tork ? [72, 89, 89] : [0, 100, 100]);
+      const k = S.acc / (sd.tur * Math.PI * 2);
+      setGauge(sd.tork ? k / 1.12 : k, sd.tork ? (k < 0.8 ? 'sık…' : '<b>TAMAM</b> bırak') : `%${Math.round(k * 100)}`);
+      prompt(sd.yon === 'sik' ? 'sag' : 'sol', sd.yon === 'sik' ? 'Sağa = sıkar' : 'Sola = gevşetir');
+      if (tool === 'anahtar') P.show('anahtar', D.focusPoint(id), HS[id].axis, focusDir(id));
+    } else if (sd.tip === 'temizle') {
+      gauge('Temizlik', true, [95, 100, 100]); setGauge(1 - S.dirt, `%${Math.round((1 - S.dirt) * 100)}`);
+      prompt('ov', 'Ovarak temizle');
+      P.show('sunger', D.focusPoint(id), null, focusDir(id));
+    }
   }
-  function stepDone(msg) {
-    const sd = S?.sd;
-    if (sd?.tip !== 'tikla') hands.release();
-    if (sd?.anim) D.actions[sd.anim]?.(S.hitId);
-    if (sd?.tip === 'alet') D.actions[sd.alet]?.();
+  function unfocus() {
+    if (G.phase === 'teshis') { backBtn.style.display = 'none'; flyArea(HS[J.inspectIds[0]].gorus, []); return; }
+    if (G.phase !== 'adim' || !S || S.busy) return;
+    release(true);
+    S.focus = null; S.gesture = false; prompt(null); gauge('', false); P.hide(); backBtn.style.display = 'none';
+    D.setHighlight(S.ids);
+    flyArea(S.sd.gorus || 'oda', S.ids.slice(0, S.sd.dogruHedef ? 2 : 1));
+    hint(S.hintHtml);
+  }
+
+  // step finished: let the animation play, then go on (camera stays if the next step is on the same part)
+  function stepDone(msg, delay = 0, runAnim = true) {
+    const sd = S.sd;
+    if (runAnim && sd.anim) D.actions[sd.anim]?.(S.focus);
+    if (sd.tip === 'alet') D.actions[sd.alet]?.();
     sfx.dogru();
     if (msg) info(msg, 1600);
-    nextStep();
+    S.busy = true; S.gesture = false; prompt(null);
+    const myJ = J, myStep = J.step;
+    const go = () => { if (J !== myJ || J.step !== myStep || G.phase !== 'adim') return; J.step++; enterStep(); };
+    if (delay) setTimeout(go, delay); else go();
   }
 
-  // safety step skipped → İSG violation (or a mess when bulent is null)
+  // safety step skipped → İSG violation (or a mess when bulent is null); the job goes on
   function violate() {
     const sd = S.sd;
-    hands.release();
     if (sd.bulent) {
       G.isg++; J.isgHit = true;
       flash.classList.remove('vur'); void flash.offsetWidth; flash.classList.add('vur');
@@ -289,31 +343,23 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       J.kalite -= 20;
       bigText('DÖKÜLDÜ!', 'kotu', sd.ihlal, 1800);
     }
-    if (sd.hedef || sd.tip === 'tikla') { const id = targets(sd)[0]; if (id) D.spray(HS[id].pos, 1.0); }
-    else D.spray(HS[targets(stepDef(J.step + 1))[0] || 'l-sifon'].pos, 1.0);
+    if (sd.hedef || sd.tip === 'tikla') { const id = targets(sd)[0]; if (id) D.spray(D.focusPoint(id), 1.0); }
+    else D.spray(D.focusPoint(targets(stepDef(J.step + 1))[0] || 'l-sifon'), 1.0);
     G.ders.add(J.def.ders);
-    // do the safety action anyway (the master would), continue with the next step
+    // the master does the safety action anyway, the job continues with the next step
     if (sd.anim) D.actions[sd.anim]?.();
     if (sd.tip === 'alet') D.actions[sd.alet]?.();
     J.step++;
-    const nx = stepDef(J.step);
-    S = { sd: nx, t: 0 };
-    flyTo(nx.gorus || viewId, targets(nx).slice(0, 1), nx.tip !== 'alet' && nx.tip !== 'sec');
-    setActive(targets(nx));
-    hint(val(nx.ipucu, J.v) || 'Bu iş için <b>doğru aleti</b> seç.');
-    if (nx.tip === 'tut') setupHold(nx);
-    if (nx.tip === 'cevir') { gauge('Sıkma', true, nx.tork ? [72, 89, 89] : [0, 100, 100]); S.acc = 0; S.wrong = 0; }
-    if (nx.tip === 'temizle') { gauge('Temizlik', true, [95, 100, 100]); S.dirt = 1; }
+    enterStep();
   }
 
   // ------------------------------------------------------------ tools
   function refreshBelt() {
     for (const id in toolBtns) toolBtns[id].classList.toggle('secili', tool === id);
-    hands.setTool(tool);
     if (tool === 'kkd') goggles.classList.add('acik');
   }
   function pickTool(id) {
-    if (G.phase !== 'adim' || !S) { tool = id; refreshBelt(); sfx.click(); return; }
+    if (G.phase !== 'adim' || !S || S.busy) { tool = id; refreshBelt(); sfx.click(); return; }
     const sd = S.sd;
     if (sd.tip === 'alet' && sd.alet === id) { tool = id; refreshBelt(); return stepDone(); }
     if (sd.guvenlik) {
@@ -326,6 +372,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       return;
     }
     tool = id; refreshBelt(); sfx.click();
+    if (S.focus && sd.tip === 'cevir') { if (tool === 'anahtar') P.show('anahtar', D.focusPoint(S.focus), HS[S.focus].axis, focusDir(S.focus)); else P.hide(); }
   }
 
   // ------------------------------------------------------------ pick a part
@@ -345,20 +392,46 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     hint('Doğru <b>yedek parçayı</b> seç.');
   }
 
+  // ------------------------------------------------------------ single press-and-hold actions
+  function doPress() {
+    const sd = S.sd, id = S.focus;
+    S.gesture = false; S.busy = true; ring(1);
+    if (sd.dogruHedef) { // leak test: spray foam on this joint, watch for bubbles
+      const ok = val(sd.dogruHedef, J.v);
+      P.show('kopuk', D.focusPoint(id), null, focusDir(id)); sfx2.sprey();
+      S.sprayT = 0.6;
+      setTimeout(() => {
+        if (!S || S.sd !== sd) return;
+        D.actions.kopuk(id);
+        if (id !== ok) {
+          info(`<b>${HS[id].ad}:</b> kabarcık yok. Diğer rakoru dene.`, 1800);
+          setTimeout(() => { if (S?.sd === sd) { S.busy = false; P.hide(); unfocus(); } }, 1300);
+          return;
+        }
+        P.hide();
+        stepDone('<b>Kabarcık!</b> Kaçak burada.', 1100, false);
+      }, 650);
+      return;
+    }
+    if (/fis/.test(sd.anim || '')) sfx2.fisCek(); else if (/Ac|Kapat|gaz/.test(sd.anim || '')) sfx2.vana(); else if (sd.anim === 'reset') sfx2.kombi();
+    D.actions[sd.anim]?.(id);
+    stepDone(null, 800, false);
+  }
+
   // ------------------------------------------------------------ hold models
   function setupHold(sd) {
     S.holding = false;
     if (sd.model === 'basinc') {
-      S.p = sd.p0 ?? J.v.p0 ?? D.st.pressure;
+      S.p = S.p ?? sd.p0 ?? J.v.p0 ?? D.st.pressure;
       D.setPressure(S.p);
       gauge('Sistem basıncı', true, [25, 40, 62.5]); setGauge(S.p / 4, `${bar(S.p)} bar`);
     } else if (sd.model === 'hava') {
-      S.ht = 0; gauge('', false);
+      S.ht = S.ht ?? 0; gauge('', false);
     } else if (sd.model === 'vakum') {
-      S.mic = 20000; gauge('Vakum', true, [86, 100, 100]); setGauge(vacK(S.mic), `${fmt(S.mic)} mikron`);
+      S.mic = S.mic ?? 20000; gauge('Vakum', true, [86, 100, 100]); setGauge(vacK(S.mic), `${fmt(S.mic)} mikron`);
     } else if (sd.model === 'sarj') {
-      S.g = 0; S.target = J.v.gram;
-      gauge(`Terazi · hedef ${S.target} g`, true, [(0.97 / 1.2) * 100, (1.03 / 1.2) * 100, (1.06 / 1.2) * 100]); setGauge(0, '0 g'); D.drawScale(0);
+      S.g = S.g ?? 0; S.target = J.v.gram;
+      gauge(`Terazi · hedef ${S.target} g`, true, [(0.97 / 1.2) * 100, (1.03 / 1.2) * 100, (1.06 / 1.2) * 100]); setGauge(S.g / (S.target * 1.2), `${Math.round(S.g)} g`); D.drawScale(S.g);
     }
   }
   const vacK = m => 1 - (Math.log10(m) - 2) / (Math.log10(20000) - 2); // 100 µ → 1, 20000 µ → 0 (log scale)
@@ -367,25 +440,25 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     const sd = S.sd;
     if (sd.model === 'basinc') {
       if (S.holding) {
-        S.p += 0.34 * dt; D.setPressure(S.p); D.fillTick(); waterSnd.set(0.6); hands.setTwist(Math.min(1.2, (S.p - (sd.p0 ?? 0.5)) * 2));
+        S.p += 0.34 * dt; D.setPressure(S.p); D.fillTick(); waterSnd.set(0.6); ring((S.p - 1) / 0.5);
         if (S.p >= 2.5) { // relief valve territory
           S.holding = false; waterSnd.set(0);
           J.kalite -= 25; S.p = 1.5; D.setPressure(1.5);
           D.spray(HS['k-emniyet'].pos, 0.8);
           bigText('FAZLA BASTIN!', 'kotu', 'Basınç 2,5 barı geçti. Fazlası boşaltıldı, ventil su atmak üzereydi.', 1700);
-          return stepDone();
+          return stepDone(null, 600);
         }
       } else waterSnd.set(0);
       setGauge(S.p / 4, `${bar(S.p)} bar`);
     } else if (sd.model === 'hava') {
       if (S.holding) {
-        S.ht += dt; hands.setTwist(Math.min(0.9, S.ht * 1.5));
+        S.ht += dt; P.setTwist(Math.min(1.8, S.ht * 3) * turnSign(S.focus));
         const a = J.v.hava;
         const ph = S.ht < a ? 1 : S.ht < a + 0.5 ? 2 : 3;
         D.setBleed(ph);
         if (ph === 1) { hiss.set(0.8, 5200); hint('🔊 <b>Fısss…</b> hava çıkıyor'); }
         else if (ph === 2) { hiss.set(0.5, 2500); hint('🔊 <b>Fokur fokur…</b> hava bitiyor'); }
-        else { hiss.set(0.2, 900); hint('💧 <b>Su geldi!</b> Hemen kapat!'); if (S.ht > a + 1.6) { release(); } }
+        else { hiss.set(0.2, 900); hint('💧 <b>Su geldi!</b> Hemen bırak!'); if (S.ht > a + 1.6) release(); }
       }
     } else if (sd.model === 'vakum') {
       if (S.holding) { S.mic = 300 + (S.mic - 300) * Math.exp(-dt * 1.35); pumpSnd.set(0.7); }
@@ -397,139 +470,120 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
         if (S.g > S.target * 1.06) {
           S.holding = false; hiss.set(0);
           J.kalite -= 25; bigText('FAZLA GAZ!', 'kotu', 'Etiket değerini geçtin. Fazlası geri toplandı: süre ve gaz kaybı.', 1700);
-          G.time -= 4; return stepDone();
+          G.time -= 4; return stepDone(null, 600);
         }
       } else hiss.set(0);
       setGauge(S.g / (S.target * 1.2), `${Math.round(S.g)} g`); D.drawScale(S.g);
     }
   }
 
-  function release() {
+  function release(silent = false) {
     if (!S?.holding) return;
     S.holding = false;
     hiss.set(0); waterSnd.set(0); pumpSnd.set(0);
     const sd = S.sd;
+    if (sd.model === 'hava') { D.setBleed(0); P.setTwist(0); }
+    if (silent) return;
     if (sd.model === 'basinc') {
-      if (S.p < 1.0) { hint('Basınç hâlâ <b>düşük</b> (1 barın altı). Biraz daha bas.'); return; }
+      if (S.p < 1.0) { hint('Basınç hâlâ <b>düşük</b> (1 barın altı). Biraz daha basılı tut.'); return; }
       if (S.p > 1.6) { J.kalite -= 10; info('Biraz fazla oldu: hedef <b>1–1,5 bar</b>.', 1800); }
-      return stepDone(`Basınç <b>${bar(S.p)} bar</b> ✓`);
+      return stepDone(`Basınç <b>${bar(S.p)} bar</b> ✓`, 500);
     }
     if (sd.model === 'hava') {
-      D.setBleed(0);
       const a = J.v.hava;
-      if (S.ht < a + 0.3) { J.kalite -= 10; S.ht = Math.max(0, S.ht - 0.2); hint('Hava <b>bitmeden</b> kapattın, peteğin üstü hâlâ soğuk. Tekrar aç.'); sfx.yanlis(); return; }
+      if (S.ht < a + 0.3) { J.kalite -= 10; S.ht = Math.max(0, S.ht - 0.2); hint('Hava <b>bitmeden</b> kapattın, peteğin üstü hâlâ soğuk. Tekrar basılı tut.'); sfx.yanlis(); return; }
       if (S.ht > a + 1.3) { J.kalite -= 15; bigText('YERE SU AKTI', 'kotu', 'Su gelince hemen kapatılır.', 1400); }
-      return stepDone('Hava alındı ✓');
+      return stepDone('Hava alındı ✓', 500);
     }
     if (sd.model === 'vakum') {
       if (S.mic > 500) { J.kalite -= 10; sfx.yanlis(); hint(`<b>${fmt(S.mic)} mikron</b>: içeride hâlâ nem ve hava var. <b>500 altına</b> in.`); return; }
-      return stepDone(`Vakum <b>${fmt(S.mic)} mikron</b> ✓`);
+      return stepDone(`Vakum <b>${fmt(S.mic)} mikron</b> ✓`, 500);
     }
     if (sd.model === 'sarj') {
       if (S.g < S.target * 0.97) { hint(`Terazi <b>${Math.round(S.g)} g</b>. Hedef <b>${S.target} g</b>: biraz daha.`); return; }
       if (S.g > S.target * 1.03) J.kalite -= 10;
-      return stepDone(`Şarj <b>${Math.round(S.g)} g</b> ✓`);
+      return stepDone(`Şarj <b>${Math.round(S.g)} g</b> ✓`, 500);
     }
   }
 
   // ------------------------------------------------------------ input
   const cv = renderer.domElement;
-  const ptr = { down: false, x: 0, y: 0, lastA: null, lastX: 0, lastY: 0 };
+  const ptr = { down: false, lastX: 0 };
   const onDown = e => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    ptr.down = true; ptr.x = e.clientX; ptr.y = e.clientY; ptr.lastX = e.clientX; ptr.lastY = e.clientY; ptr.lastA = null;
+    ptr.down = true; ptr.lastX = e.clientX;
     try { cv.setPointerCapture(e.pointerId); } catch {}
-    if (G.phase === 'teshis') { const id = nearest(e.clientX, e.clientY, active); if (id) inspect(id); return; }
+    if (G.phase === 'teshis') { const id = pick(e.clientX, e.clientY, J.inspectIds); if (id) { inspect(id); backBtn.style.display = 'none'; } return; }
     if (G.phase !== 'adim' || !S || S.busy) return;
     const sd = S.sd;
-    // safety skipped? (touching the next step's target first)
-    if (sd.guvenlik) {
-      const own = nearest(e.clientX, e.clientY, targets(sd));
-      const nx = stepDef(J.step + 1);
-      const nxt = nx && targets(nx).length ? nearest(e.clientX, e.clientY, targets(nx), coarse ? 110 : 80) : null;
-      if (own && sd.tip === 'tikla') { S.hitId = own; return reachThen(own, () => { sfx2.vana(); stepDone(); }); }
-      if (nxt) { violate(); return onDown(e); }
-      return;
-    }
-    if (sd.tip === 'tikla') {
-      const id = nearest(e.clientX, e.clientY, targets(sd));
+    if (!S.focus) { // area view: tap an outlined part to move close
+      const id = pick(e.clientX, e.clientY, S.ids);
       if (!id) return;
-      S.hitId = id;
-      if (sd.dogruHedef) {
-        const ok = val(sd.dogruHedef, J.v);
-        return reachThen(id, () => {
-          D.actions.kopuk(id); sfx2.sprey(); D.foamPuff(HS[id].pos);
-          if (id !== ok) { info(`<b>${HS[id].ad}:</b> kabarcık yok.`, 1400); return; }
-          stepDone('<b>Kabarcık!</b> Kaçak burada.');
-        });
+      sfx.click();
+      if (sd.guvenlik && !targets(sd).includes(id)) { // went for the next job before the safety step
+        violate();
+        if (S && ACTION.includes(S.sd.tip) && targets(S.sd).includes(id)) focus(id);
+        return;
       }
-      return reachThen(id, () => {
-        if (/fis/.test(sd.anim || '')) sfx2.fisCek(); else if (/Ac|Kapat|gaz/.test(sd.anim || '')) sfx2.vana(); else if (sd.anim === 'reset') sfx2.kombi();
-        stepDone();
-      });
+      if (!ACTION.includes(sd.tip)) return;
+      return focus(id);
     }
-    if (sd.tip === 'tut' || sd.tip === 'cevir' || sd.tip === 'temizle') {
-      const id = nearest(e.clientX, e.clientY, targets(sd), coarse ? 150 : 120);
-      if (!id) { hint((val(sd.ipucu, J.v) || '') + ' <small>(parlayan halkanın üstünden başla)</small>'); return; }
-      S.hitId = id; S.center = screenOf(id);
-      if (sd.tip === 'tut') { S.holding = true; if (sd.model === 'hava') hiss.set(0.8); }
-      if (sd.tip === 'temizle') { hands.setTool('sunger'); hands.follow(HS[id].pos); }
-      else hands.grip(HS[id].pos);
-      S.gesture = true;
-    }
+    if (S.armT < ARM) return;
+    S.gesture = true; S.press = 0;
+    if (sd.tip === 'tut') { S.holding = true; if (sd.model === 'hava') hiss.set(0.8); }
   };
   const onMove = e => {
     if (!ptr.down || !S?.gesture) return;
     const sd = S.sd;
+    const dx = e.clientX - ptr.lastX; ptr.lastX = e.clientX;
+    const W = Math.max(320, innerWidth);
     if (sd.tip === 'cevir') {
-      const c = S.center;
-      const a = Math.atan2(e.clientY - c.y, e.clientX - c.x);
-      if (Math.hypot(e.clientX - c.x, e.clientY - c.y) > 12 && ptr.lastA != null) {
-        let d = a - ptr.lastA; if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2;
-        const want = sd.yon === 'sik' ? 1 : -1;
-        if (Math.sign(d) === want) S.acc += Math.abs(d);
-        else { S.wrong += Math.abs(d); if (S.wrong > 1.2) { S.wrong = 0; hint(`<b>Ters yön!</b> Sağa sıkar, sola gevşer. Şimdi <b>${sd.yon === 'sik' ? 'sağa (saat yönü)' : 'sola (saat yönünün tersi)'}</b>.`); } }
-      }
-      ptr.lastA = a;
-      hands.setTwist((sd.yon === 'sik' ? 1 : -1) * Math.min(S.acc, 2.2) * 0.6);
-      D.turnPart(S.hitId, (sd.yon === 'sik' ? 1 : -1) * S.acc);
-      const req = sd.tur * Math.PI * 2;
-      const k = S.acc / req;
+      const want = sd.yon === 'sik' ? 1 : -1;
+      const rad = dx / (W * 0.5) * Math.PI; // half a screen width = half a turn
+      if (rad * want > 0) { S.acc += Math.abs(rad); S.thr += Math.abs(rad); S.wrong = 0; }
+      else if (rad) { S.wrong += Math.abs(dx); if (S.wrong > 90) { S.wrong = 0; hint(`<b>Ters yön!</b> Sağa sıkar, sola gevşer. Şimdi <b>${sd.yon === 'sik' ? 'sağa' : 'sola'}</b> kaydır.`); } }
+      const sg = turnSign(S.focus);
+      D.turnPart(S.focus, -want * S.acc * sg);
+      // ratchet: the wrench swings ~60° with the nut, then clicks back for the next swing
+      if (S.thr > 1.05) { S.thr -= 1.05; sfx.click(); }
+      S.tw = -want * S.thr * sg; P.setTwist(S.tw);
+      const k = S.acc / (sd.tur * Math.PI * 2);
       if (sd.tork) {
         setGauge(k / 1.12, k < 0.8 ? 'sık…' : k <= 1 ? '<b>TAMAM</b> bırak' : 'FAZLA!');
         if (k > 1.12) { // over-torque
           S.gesture = false; ptr.down = false; J.kalite -= 25;
           bigText('FAZLA SIKTIN!', 'kotu', 'Conta / havşa ezildi. Yenisiyle tekrar yapıldı: kalite düştü.', 1700); sfx.kirilma();
-          return stepDone();
+          return stepDone(null, 700);
         }
       } else {
         setGauge(k, `%${Math.min(100, Math.round(k * 100))}`);
-        if (k >= 1) { S.gesture = false; return stepDone(); }
+        if (k >= 1) { S.gesture = false; return stepDone(null, 700); }
       }
     } else if (sd.tip === 'temizle') {
-      const d = Math.hypot(e.clientX - ptr.lastX, e.clientY - ptr.lastY);
-      hands.follow(worldUnder(e.clientX, e.clientY, HS[S.hitId].pos));
-      if (Math.random() < 0.25) D.foamPuff(HS[S.hitId].pos, true);
-      S.dirt = Math.max(0, S.dirt - d / (coarse ? 900 : 1300));
+      S.sp = Math.max(-0.045, Math.min(0.045, S.sp + dx / W * 0.15)); P.sponge(S.sp);
+      if (Math.random() < 0.2) D.foamPuff(D.focusPoint(S.focus), true);
+      S.dirt = Math.max(0, S.dirt - Math.abs(dx) / (W * 3.2));
       if (J.def.id === 'klima-filtre') D.setDust(S.dirt); else D.setGunk(S.dirt);
       setGauge(1 - S.dirt, `%${Math.round((1 - S.dirt) * 100)}`);
-      if (Math.random() < 0.3) waterSnd.set(0.4);
-      if (S.dirt <= 0.04) { S.gesture = false; waterSnd.set(0); D.setDust(0); D.setGunk(0); hands.setTool(tool); return stepDone('Tertemiz ✓'); }
+      waterSnd.set(0.35);
+      if (S.dirt <= 0.04) { S.gesture = false; waterSnd.set(0); D.setDust(0); D.setGunk(0); return stepDone('Tertemiz ✓', 500); }
     }
-    ptr.lastX = e.clientX; ptr.lastY = e.clientY;
   };
   const onUp = () => {
     ptr.down = false; waterSnd.set(0);
-    if (!S) return;
+    if (!S || !S.gesture) return;
+    S.gesture = false;
     const sd = S.sd;
+    if (sd.tip === 'tikla') { S.press = 0; ring(0); return; }
     if (sd.tip === 'tut') return release();
-    if (sd.tip === 'cevir' && sd.tork && S.gesture) {
-      const k = S.acc / (sd.tur * Math.PI * 2);
-      if (k >= 0.8) { S.gesture = false; return stepDone('Tam kıvamında sıkıldı ✓'); }
-      hint('Biraz daha <b>sık</b>: göstergede yeşil bölgeye gel.');
+    if (sd.tip === 'cevir') {
+      S.thr = 0; // the wrench swings back for the next throw, the nut stays
+      if (sd.tork) {
+        const k = S.acc / (sd.tur * Math.PI * 2);
+        if (k >= 0.8) return stepDone('Tam kıvamında sıkıldı ✓', 600);
+        hint('Biraz daha <b>sık</b>: göstergede yeşil bölgeye gel.');
+      }
     }
-    if (S) { S.gesture = false; if (S.sd.tip === 'temizle') hands.setTool(tool); }
-    hands.release();
   };
   cv.addEventListener('pointerdown', onDown); window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onUp);
@@ -542,7 +596,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   function addScore(n) { G.score += n; scoreEl.textContent = fmt(G.score); comboEl.textContent = G.combo > 1 ? `KOMBO ×${G.combo}` : ''; }
   function finishJob() {
     G.phase = 'rapor';
-    setActive([]); gauge('', false); hint(null);
+    D.setHighlight([]); gauge('', false); hint(null); prompt(null); P.hide(); backBtn.style.display = 'none';
     const def = J.def;
     const used = G.elapsed - J.t0;
     const q = Math.max(0, Math.min(100, J.kalite));
@@ -559,7 +613,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     if (good) { G.combo = Math.min(3, G.combo + 0.5); G.maxCombo = Math.max(G.maxCombo, G.combo); } else G.combo = 1;
     addScore(0);
     sfx.saglam();
-    bigText(q >= 80 ? 'TAMİR EDİLDİ!' : 'İŞ BİTTİ', q >= 80 ? 'iyi' : 'sari', `Müşteri memnuniyeti %${Math.round(q)}`, 1300);
+    bigText(q >= 80 ? 'TAMİR EDİLDİ' : 'İŞ BİTTİ', q >= 80 ? 'iyi' : 'sari', `Müşteri memnuniyeti %${Math.round(q)}`, 1300);
     reportEl.innerHTML = '';
     reportEl.append(h('div', { class: 'hud-kutu' },
       h('h4', {}, def.ad),
@@ -567,7 +621,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       h('div', { class: 'kusur' }, h('b', {}, `+${fmt(total)} puan`), bonus > 0 ? ` · hız bonusu` : ''),
       h('div', { class: 'kusur', html: '• ' + def.ders })));
     setTimeout(() => { if (reportEl.firstChild) reportEl.innerHTML = ''; }, 3800);
-    setTimeout(() => { if (G.phase !== 'bitti') { flyTo('oda', [], false); setTimeout(() => startJob(), 500); } }, 1500);
+    setTimeout(() => { if (G.phase !== 'bitti') { flyArea('oda', []); setTimeout(() => startJob(), 500); } }, 1500);
   }
 
   // ------------------------------------------------------------ intro
@@ -577,22 +631,22 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       h('h2', {}, 'Acil Servis'),
       h('p', {}, `${Math.round(config.sure / 60)} dakikada olabildiğince çok arızayı doğru ve güvenli tamir et. Çağrılar karışık gelir: kombi, petek, musluk, sifon, klima.`),
       h('ol', { class: 'ders-listesi' },
-        h('li', { html: '<b>İncele:</b> Halkalı noktalara ya da alttaki kartlara dokun, belirtiyi oku.' }),
+        h('li', { html: '<b>İncele:</b> Çerçeveli parçalara dokun, yakından bak, belirtiyi oku.' }),
         h('li', { html: '<b>Teşhis:</b> Arızayı seç. Yanlış teşhis <b>−6 sn</b>.' }),
-        h('li', { html: '<b>Tamir:</b> Alet kemerinden aleti seç. Dokun, <b>basılı tut</b>, <b>çevirerek</b> sık/gevşet (sağa sıkar, sola gevşer), <b>ovarak</b> temizle.' }),
+        h('li', { html: '<b>Tamir:</b> Çerçeveli parçaya dokun, kamera yaklaşır. Orada ekranda <b>basılı tut</b> ya da <b>sağa / sola kaydır</b> (sağa sıkar, sola gevşer). Gerekirse alt kemerden aleti seç.' }),
         h('li', { html: '<b>İSG:</b> Su tesisatında önce <b>vana</b>, elektrikli cihazda önce <b>fiş</b>, gazla çalışırken <b>eldiven + gözlük</b>. Unutursan Bülent gelir, iş puanı yarıya iner.' }),
         h('li', { html: '<b>Puan:</b> Hızlı ve temiz iş bonus kazandırır, üst üste kusursuz iş kombo yapar.' })),
       h('div', { class: 'not', style: { marginBottom: '12px' } }, 'Süreler oyun için hızlandırıldı; basınç, vakum ve bakım değerleri gerçek servis değerleridir.'),
-      h('button', { class: 'btn tam', onclick: () => { card.remove(); sfx.click(); startJob(); } }, 'Başla!')));
+      h('button', { class: 'btn tam', onclick: () => { card.remove(); sfx.click(); startJob(); } }, 'Başla')));
     document.body.append(card);
     return card;
   }
   const introCard = showIntro();
 
   // ------------------------------------------------------------ loop
-  let lastTick = 99, walkPh = 0, stepLatch = false;
+  let lastTick = 99, walkPh = 0, stepLatch = false, tAll = 0;
   function update(dt) {
-    dt = Math.min(dt, 0.05);
+    dt = Math.min(dt, 0.05); tAll += dt;
     if (G.phase !== 'intro' && G.phase !== 'bitti') {
       G.time -= dt; G.elapsed += dt;
       const sec = Math.ceil(Math.max(0, G.time));
@@ -601,25 +655,29 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       if (G.time <= 0) return endGame();
     }
     if (G.phase === 'cagri') { J.callT += dt; if (J.callT > 2.2) beginInspect(); }
-    if (G.phase === 'adim' && S?.sd.tip === 'tut') holdStep(dt);
+    if (G.phase === 'adim' && S) {
+      if (S.focus) S.armT += dt;
+      if (S.sd.tip === 'tut' && S.focus && !S.busy) holdStep(dt);
+      if (S.gesture && S.sd.tip === 'tikla' && !S.busy) { S.press += dt; ring(S.press / PRESS); if (S.press >= PRESS) doPress(); }
+      if (S.sd.tip === 'cevir' && !S.gesture && S.tw) { S.tw *= Math.pow(0.002, dt); if (Math.abs(S.tw) < 0.01) S.tw = 0; P.setTwist(S.tw); }
+      if (S.sprayT > 0) { S.sprayT -= dt; if (Math.random() < 0.7) D.foamPuff(D.focusPoint(S.focus), true); }
+    }
     if (centerTimer > 0) { centerTimer -= dt; if (centerTimer <= 0) centerEl.innerHTML = ''; }
     if (infoTimer > 0) { infoTimer -= dt; if (infoTimer <= 0) infoEl.style.display = 'none'; }
-    // markers pulse
-    const s = 0.04 + Math.sin(performance.now() / 260) * 0.006;
-    for (const id of active) { markers[id].scale.setScalar(s * (camera.aspect < 1 ? 1.3 : 1)); markers[id].material.opacity = 0.65 + Math.sin(performance.now() / 260) * 0.3; }
     D.update(dt);
+    // camera: walk between rooms (slow, head bob, footsteps), glide into close-ups
     const dist = cam.pos.distanceTo(camT.pos);
-    const k = 1 - Math.pow(dist > 0.6 ? 0.04 : 0.006, dt);
-    cam.pos.lerp(camT.pos, k); cam.look.lerp(camT.look, 1 - Math.pow(0.004, dt));
-    const walk = Math.min(1, dist * 2.2);
+    const k = 1 - Math.pow(dist > 0.8 ? 0.05 : 0.004, dt);
+    cam.pos.lerp(camT.pos, k); cam.look.lerp(camT.look, 1 - Math.pow(0.003, dt));
+    const walk = Math.max(0, Math.min(1, (dist - 0.8) * 1.4));
     walkPh += dt * 8.5 * walk;
-    const bob = Math.sin(walkPh) * 0.022 * walk;
+    const bob = Math.sin(walkPh) * 0.02 * walk;
     if (walk > 0.25 && Math.sin(walkPh) < -0.95 && !stepLatch) { stepLatch = true; D.footstep(); }
     if (Math.sin(walkPh) > 0) stepLatch = false;
     camera.position.copy(cam.pos); camera.position.y += bob;
     camera.lookAt(cam.look.x, cam.look.y + bob * 0.5, cam.look.z);
-    camera.rotateZ(Math.sin(walkPh * 0.5) * 0.008 * walk);
-    hands.update(dt, walk);
+    camera.rotateZ(Math.sin(walkPh * 0.5) * 0.007 * walk);
+    D.updateOutline(camera.position, tAll);
   }
 
   let ended = false;
@@ -627,8 +685,8 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     if (ended) return; ended = true;
     G.phase = 'bitti';
     hiss.stop(); waterSnd.stop(); pumpSnd.stop();
-    cardEl?.remove(); setActive([]); hint(null); gauge('', false);
-    bigText('SÜRE DOLDU!', 'sari', '', 1500);
+    cardEl?.remove(); D.setHighlight([]); hint(null); gauge('', false); prompt(null); P.hide(); backBtn.style.display = 'none';
+    bigText('SÜRE DOLDU', 'sari', '', 1500);
     sfx.bitis();
     const avg = G.qualities.length ? G.qualities.reduce((a, b) => a + b, 0) / G.qualities.length : 0;
     const stats = { parca: G.jobs, kopan: G.failed, isgIhlal: G.isg, ortKalite: Math.round(avg), maxKombo: G.maxCombo, ayarYanlis: G.wrongDiag };
@@ -646,7 +704,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     camera.aspect = w / hgt;
     camera.fov = w < hgt ? 72 : 58;
     camera.updateProjectionMatrix();
-    flyTo(viewId);
+    reaim();
   }
 
   function dispose() {
@@ -655,17 +713,18 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     hud.remove(); flash.remove(); goggles.remove(); cardEl?.remove(); introCard?.remove();
     styleEl.remove(); document.body.classList.remove('servis');
     document.querySelectorAll('.bulent').forEach(b => b.remove());
-    scene.traverse(o => { o.geometry?.dispose?.(); const m = o.material; if (m) (Array.isArray(m) ? m : [m]).forEach(x => { x.map?.dispose?.(); x.dispose?.(); }); });
+    scene.traverse(o => { if (o.userData?.hull) return; o.geometry?.dispose?.(); const m = o.material; if (m) (Array.isArray(m) ? m : [m]).forEach(x => { x.map?.dispose?.(); x.dispose?.(); }); });
   }
 
   if (location.search.includes('debug')) {
     window.__servis = {
       G, phase: () => G.phase, job: () => J && { id: J.def.id, step: J.step, v: J.v, kalite: J.kalite },
-      step: () => S && { ...S.sd, hedefler: targets(S.sd), ipucu: undefined, soru: undefined, secenekler: undefined },
-      next: () => J && stepDef(J.step + 1) && { ...stepDef(J.step + 1), hedefler: targets(stepDef(J.step + 1)) },
+      step: () => S && { ...S.sd, hedefler: targets(S.sd), ipucu: undefined, soru: undefined, secenekler: undefined, dogruHedef: undefined, focus: S.focus, armed: !!S.focus && S.armT >= ARM, busy: !!S.busy },
+      next: () => J && stepDef(J.step + 1) && { ...stepDef(J.step + 1), hedefler: targets(stepDef(J.step + 1)), ipucu: undefined, soru: undefined, secenekler: undefined, dogruHedef: undefined },
       scr: id => screenOf(id), hold: () => S && { p: S.p, ht: S.ht, mic: S.mic, g: S.g, target: S.target, hava: J?.v.hava, acc: S.acc, req: S.sd.tur ? S.sd.tur * Math.PI * 2 : 0, dirt: S.dirt },
       teshis: () => J && J.def.teshis.find(t => t.dogru).t,
       sec: () => S?.sd.secenekler && val(S.sd.secenekler, J.v).find(o => o.dogru).t,
+      cam: () => camMode,
     };
   }
 
