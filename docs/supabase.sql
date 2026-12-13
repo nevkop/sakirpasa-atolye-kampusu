@@ -35,7 +35,7 @@ create table if not exists games (
   max_score   integer not null,
   min_duration_ms integer not null
 );
-insert into games values ('kaynak', 60000, 85000) on conflict (id) do update set max_score = excluded.max_score, min_duration_ms = excluded.min_duration_ms;
+insert into games values ('kaynak', 150000, 175000) on conflict (id) do update set max_score = excluded.max_score, min_duration_ms = excluded.min_duration_ms;
 
 alter table players enable row level security;
 alter table scores  enable row level security;
@@ -93,7 +93,7 @@ begin
   select * into g from games where id = p_game;
   if not found then raise exception 'bad_game'; end if;
   if p_score < 0 or p_score > g.max_score or p_duration_ms < g.min_duration_ms then raise exception 'rejected'; end if;
-  -- at most one submission per 60 s per player (a round lasts 90 s)
+  -- at most one submission per 60 s per player (a round lasts 180 s)
   select count(*) into recent from scores where player_id = p_player and created_at > now() - interval '60 seconds';
   if recent > 0 then raise exception 'too_fast'; end if;
   insert into scores (player_id, game, score, duration_ms, stats, week) values (p_player, p_game, p_score, p_duration_ms, coalesce(p_stats,'{}'), tr_week());

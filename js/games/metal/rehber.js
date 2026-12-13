@@ -52,9 +52,13 @@ ${AKIM_TABLOSU_HTML}
 </ul>
 
 <h3>6. İSG: Maske</h3>
-<p>Ark yakmadan önce maske her zaman iner. Maskesiz ark gözü yakar (kaynakçı gözü). Oyunda maskesiz ark yakarsan Bülent gelir ve o parçanın puanı yarıya iner.</p>
+<p>Ark yakmadan önce maske her zaman iner. Maskesiz ark gözü yakar (kaynakçı gözü). Otomatik kararan maske ark yanınca kararır, o anda yalnızca ark ve kaynak banyosu görünür. Oyunda maskesiz ark yakarsan Bülent gelir ve o parçanın puanı yarıya iner.</p>
 
-<h3>7. Puan nasıl hesaplanır?</h3>
+<h3>7. Cüruf temizliği</h3>
+<p>Örtülü elektrodun örtüsü eriyip dikişin üstünde cüruf kabuğu oluşturur. Her dikişten sonra bu kabuk cüruf çekiciyle vurularak kırılır, sonra dikiş kontrol edilir. Oyunda dikişin üstüne tıklayarak ya da dokunarak vurursun. Cüruf temizlenmeden test yapılmaz ve bu sırada süre akar.</p>
+
+<h3>8. Puan nasıl hesaplanır?</h3>
+<p>Oyun 3 dakika sürer. Süre içinde olabildiğince çok parçayı sağlam kaynatmaya çalış.</p>
 <ul class="ders-listesi">
   <li>Doğru akım <b>+100</b>, doğru açı <b>+100</b>.</li>
   <li>Her dikiş: <b>kalite (%) × 10 × parça zorluğu</b>.</li>

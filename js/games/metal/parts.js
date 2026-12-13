@@ -51,14 +51,40 @@ export const PARCALAR = [
     kalinlik: 4, elektrot: 2.5, aci: 45, yaricap: 26, yukseklik: 110, zorluk: 1.35,
     aciklama: 'İnce cidarlı boru: akımı fazla açarsan delersin.',
   },
+  {
+    id: 'merdiven', ad: 'Merdiven Basamağı', tip: 'bindirme', birlesim: 'Bindirme birleştirme',
+    kalinlik: 4, elektrot: 2.5, aci: 45, boy: 150, zorluk: 1.1,
+    aciklama: 'Basamak sacı taşıyıcı lamaya bindirilir. Uzun ve düzgün bir köşe dikişi ister.',
+  },
+  {
+    id: 'makine-ayagi', ad: 'Makine Ayağı', tip: 't', birlesim: 'T birleştirme (tek taraf)',
+    kalinlik: 6, elektrot: 3.25, aci: 45, boy: 120, zorluk: 1.2,
+    aciklama: 'Ayak plakası gövdeye tek taraftan bağlanır. Kısa dikiş, hızına dikkat.',
+  },
+  {
+    id: 'kapi-paneli', ad: 'Sac Kapı Paneli', tip: 'alin', birlesim: 'Alın birleştirme (uzun)',
+    kalinlik: 3, elektrot: 2.5, aci: 90, boy: 200, zorluk: 1.15,
+    aciklama: 'İki sac panel uç uca. Uzun dikişte ark boyunu sabit tutmak zorlaşır.',
+  },
+  {
+    id: 'direk-tabani', ad: 'Direk Taban Plakası', tip: 'boru', birlesim: 'Boru-plaka köşe dikişi',
+    kalinlik: 6, elektrot: 3.25, aci: 45, yaricap: 35, yukseklik: 100, zorluk: 1.45,
+    aciklama: 'Direk borusu taban plakasına çepeçevre kaynatılır. Rüzgâr yükü taşıyacak.',
+  },
 ];
 
 // Random order every game (shuffled bags, no immediate repeats).
-export function partSequence(n = 30) {
+// Parts played at the start of the previous game are pushed to the back of the first bag.
+export function partSequence(n = 30, recent = []) {
   const out = [];
-  let bag = [];
+  let bag = [], first = true;
   while (out.length < n) {
-    if (!bag.length) bag = shuffle(PARCALAR.slice());
+    if (!bag.length) {
+      bag = shuffle(PARCALAR.slice());
+      // bag is consumed with pop(): put recently seen parts at the front so they come last
+      if (first) bag.sort((a, b) => (recent.includes(b.id) ? 1 : 0) - (recent.includes(a.id) ? 1 : 0));
+      first = false;
+    }
     const p = bag.pop();
     if (!out.length || p.id !== out[out.length - 1].id) out.push(p);
   }

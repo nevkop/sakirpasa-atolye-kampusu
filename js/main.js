@@ -9,6 +9,7 @@ import { BADGES, earnedBadges } from './core/badges.js';
 import { h, toast, fmt } from './core/ui.js';
 import { unlockAudio, sfx, isMuted, setMuted } from './core/audio.js';
 import { createCampus } from './hub/campus.js';
+import { RoomEnvironment } from '../vendor/RoomEnvironment.js';
 
 // ---------------------------------------------------------------- renderer
 const canvas = document.getElementById('sahne');
@@ -17,8 +18,13 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+// soft image-based light for the realistic (PBR) materials
+const envTex = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 
 const campus = createCampus(renderer);
+campus.scene.environment = envTex; campus.scene.environmentIntensity = 0.45;
 let active = campus;           // object with { scene, camera, update(dt), resize(w,h) }
 let game = null;               // running game instance
 
@@ -269,7 +275,7 @@ async function startGame(gameId) {
   document.body.classList.add('oyunda');
   const startedAt = performance.now();
   game = mod.createGame({
-    renderer, profile: getProfile(), config: found.game,
+    renderer, env: envTex, profile: getProfile(), config: found.game,
     onExit: () => endGame(null),
     onFinish: result => endGame(result, performance.now() - startedAt),
   });
@@ -281,6 +287,7 @@ async function startGame(gameId) {
 async function endGame(result, durationMs) {
   if (!game) return;
   game.dispose();
+  renderer.toneMappingExposure = 1.0;
   game = null;
   active = campus;
   campus.setEnabled(true);

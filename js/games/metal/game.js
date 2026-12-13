@@ -1,6 +1,6 @@
-// Metal · Kaynak Atölyesi — single-player, 90 s time attack, stick (örtülü elektrot) welding.
+// Metal · Kaynak Atölyesi — single-player, 180 s time attack, stick (örtülü elektrot) welding.
 import * as THREE from 'three';
-import { toon, part, textTexture, glowTexture, INK } from '../../core/toon.js';
+import { toon, part, textTexture, glowTexture, grainTexture, INK } from '../../core/toon.js';
 import { h, fmt, BULENT_SVG } from '../../core/ui.js';
 import { sfx, ArcSound } from '../../core/audio.js';
 import { PARCALAR, ELEKTROT, ACI_SECENEKLERI, KUSURLAR, partSequence } from './parts.js';
@@ -17,10 +17,11 @@ const BURN = 0.6, FEED = 1.6; // × d per second
 const LAT_OK = 4, LAT_MAX = 14; // mm sideways tolerance
 const TEST_PASS = 60;           // seam quality needed to survive the break test
 
-export function createGame({ renderer, profile, config, onExit, onFinish }) {
+export function createGame({ renderer, env, profile, config, onExit, onFinish }) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1b1d24);
   scene.fog = new THREE.Fog(0x1b1d24, 9, 22);
+  if (env) { scene.environment = env; scene.environmentIntensity = 0.55; }
   const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 60);
   const camBase = { pos: new THREE.Vector3(0, 1.95, 1.95), look: new THREE.Vector3(0, 0.02, 0.1) };
   const camCur = { pos: camBase.pos.clone(), look: camBase.look.clone() };
@@ -28,7 +29,10 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
   camera.position.copy(camBase.pos); camera.lookAt(camBase.look);
 
   // ------------------------------------------------------------ lights
-  scene.add(new THREE.HemisphereLight(0xffe2c4, 0x2a2f3a, 1.0));
+  const hemi = new THREE.HemisphereLight(0xffe2c4, 0x2a2f3a, 0.8);
+  scene.add(hemi);
+  const LIGHT = { hemi: 0.8, key: 1.7, env: 0.55 };
+  let lensK = 1; // 1 = normal, ~0.06 = auto-darkening lens with the arc burning
   const key = new THREE.DirectionalLight(0xfff1dc, 1.7);
   key.position.set(-2.5, 6, 3.5); key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024);
@@ -126,9 +130,10 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
   hud.append(centerEl);
   const reportEl = h('div', { class: 'rapor' });
   hud.append(reportEl);
-  const maskFilter = h('div', { class: 'maske-filtre' });
+  const maskFilter = h('div', { class: 'maske-cam' });
+  const maskFrame = h('div', { class: 'maske-cerceve' }, h('div', { class: 'maske-pencere' }), h('div', { class: 'maske-etiket' }, 'DIN 11 · otomatik kararan'));
   const flash = h('div', { class: 'flas' });
-  document.body.append(maskFilter, flash, hud);
+  document.body.append(maskFilter, maskFrame, flash, hud);
 
   function hint(html) { if (!html) { hintEl.style.display = 'none'; return; } hintEl.innerHTML = html; hintEl.style.display = ''; }
   let centerTimer = 0;
@@ -140,7 +145,9 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
   }
 
   // ------------------------------------------------------------ game state
-  const seq = partSequence();
+  let recent = []; try { recent = JSON.parse(localStorage.getItem('kaynak_son') || '[]'); } catch {}
+  const seq = partSequence(30, recent);
+  try { localStorage.setItem('kaynak_son', JSON.stringify(seq.slice(0, 5).map(p => p.id))); } catch {}
   let seqIdx = 0;
   const G = {
     phase: 'intro', time: config.sure, score: 0, combo: 1, maxCombo: 1,
@@ -160,16 +167,17 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
   // ------------------------------------------------------------ part building
   function buildPart(def) {
     const grp = new THREE.Group();
-    const steel = 0x78808b, steel2 = 0x6c7480;
+    const steel = new THREE.MeshStandardMaterial({ color: 0x9aa1aa, map: grainTexture('celik', 1), metalness: 0.55, roughness: 0.5 });
+    const steel2 = new THREE.MeshStandardMaterial({ color: 0x8c939d, map: grainTexture('celik', 1), metalness: 0.55, roughness: 0.55 });
     const t = def.kalinlik;
     const A = new THREE.Group(), B = new THREE.Group();
     grp.add(A, B);
     const seams = []; // { pts:[Vector3 local], out:[Vector3 local], yaw }
     const box = (w, hgt, d, color, x, y, z, parent) => {
-      const m = part(new THREE.BoxGeometry(w * S, hgt * S, d * S), color, { t: 0.006 });
+      const m = part(new THREE.BoxGeometry(w * S, hgt * S, d * S), 0, { mat: color });
       m.position.set(x * S, y * S, z * S); parent.add(m); return m;
     };
-    const L = def.boy || 0;
+    const L = P0len(def);
     const line = (z, y, out) => {
       const pts = [], outs = [];
       for (let x = -L / 2; x <= L / 2 + 0.01; x += 10) { pts.push(new THREE.Vector3(x * S, y * S, z * S)); outs.push(out.clone()); }
@@ -196,8 +204,8 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
       const r = def.yaricap, H = def.yukseklik;
       const size = r * 2 + 90;
       box(size, t, size, steel, 0, t / 2, 0, A);
-      const pipe = part(new THREE.CylinderGeometry(r * S, r * S, H * S, 32, 1, true), steel2, { t: 0.006 });
-      pipe.material.side = THREE.DoubleSide;
+      const pipeMat = steel2.clone(); pipeMat.side = THREE.DoubleSide;
+      const pipe = part(new THREE.CylinderGeometry(r * S, r * S, H * S, 40, 1, true), 0, { mat: pipeMat });
       pipe.position.y = (t + H / 2) * S; B.add(pipe);
       const rim = new THREE.Mesh(new THREE.RingGeometry((r - 3) * S, r * S, 32), toon(0x5d636c));
       rim.rotation.x = -Math.PI / 2; rim.position.y = (t + H) * S + 0.0005; B.add(rim);
@@ -227,23 +235,25 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
       const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1);
       for (let i = 0; i < n; i++) {
         const { p, tan, out } = samplePoly(sm.pts, sm.outs, (i + 0.5) / n);
-        const pos = p.clone().addScaledVector(out, (sm.fillet ? 9 : 0) * S); pos.y += 0.3 * S;
+        const pos = p.clone().addScaledVector(out, (sm.fillet ? 1.0 : 0) * S); pos.y += 0.3 * S;
         q.setFromUnitVectors(new THREE.Vector3(1, 0, 0), tan);
         m4.compose(pos, q, sc); dashes.setMatrixAt(i, m4);
       }
       sm.guide = dashes; grp.add(dashes);
     }
     // bead / spatter / pores (instanced)
-    const beadMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 10, 6), toon(0xffffff), 900);
+    const beadMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 12, 8), new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.5, roughness: 0.55 }), 900);
     beadMesh.count = 0; beadMesh.castShadow = true; beadMesh.frustumCulled = false;
     beadMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     beadMesh.setColorAt(0, new THREE.Color());
     grp.add(beadMesh);
-    const spatter = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 6, 4), toon(0x4a4c52), 400);
+    const heat = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 10, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }), 900);
+    heat.count = 0; heat.frustumCulled = false; heat.setColorAt(0, new THREE.Color()); grp.add(heat);
+    const spatter = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 6, 4), new THREE.MeshStandardMaterial({ color: 0x3a3c40, metalness: 0.6, roughness: 0.5 }), 400);
     spatter.count = 0; spatter.frustumCulled = false; grp.add(spatter);
     const pores = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 6, 4), new THREE.MeshBasicMaterial({ color: 0x050505 }), 200);
     pores.count = 0; pores.frustumCulled = false; grp.add(pores);
-    return { grp, A, B, seams, beadMesh, spatter, pores };
+    return { grp, A, B, seams, beadMesh, heat, spatter, pores };
   }
 
   function startPart() {
@@ -253,7 +263,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     P = {
       def, ...built, seamIdx: 0, ed,
       chosenAmp: null, chosenAngle: null, ampState: 'ok', angleOk: true,
-      seamResults: [], beadHot: [], electrodeMM: 160, isgHit: false,
+      seamResults: [], beadHot: [], beadLocal: [], beadClean: [], electrodeMM: 160, isgHit: false,
       yaw: 0, targetYaw: 0, enterT: 0,
     };
     P.grp.position.x = -4;
@@ -366,7 +376,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
   function marker(text, color, p) {
     const tex = textTexture(text, { w: 256, h: 96, bg: color, size: 56 });
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-    sp.scale.set(0.32, 0.12, 1); sp.position.copy(p).add(new THREE.Vector3(0, 0.2, 0.05));
+    sp.scale.set(0.26, 0.1, 1); sp.position.copy(p).add(new THREE.Vector3(0, 0.1, 0.16));
     sp.renderOrder = 10; scene.add(sp);
     return sp;
   }
@@ -426,6 +436,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     input.down = true; input.touch = e.pointerType !== 'mouse';
     if (touchMode !== input.touch) { touchMode = input.touch; document.body.classList.toggle('dokunmatik', touchMode); resize(window.innerWidth, window.innerHeight); }
     input.x = e.clientX; input.y = e.clientY;
+    if (G.phase === 'curuf' && P) { chipAt(e.clientX, e.clientY); return; }
     try { cv.setPointerCapture(e.pointerId); } catch {}
     tryStrike();
   };
@@ -457,7 +468,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
 
   function toggleMask() {
     if (W?.arcOn) return; // never lift the mask while the arc burns
-    maskDown = !maskDown; sfx.click(); updateMask();
+    maskDown = !maskDown; sfx.maske(); updateMask();
     if (G.phase === 'kaynak' && !W?.started) hint(startHint());
   }
   function startHint() {
@@ -469,8 +480,10 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
   function updateMask() {
     maskBtn.classList.toggle('indi', maskDown);
     maskBtn.firstChild.textContent = maskDown ? 'MASKE ✓' : 'MASKE';
-    maskFilter.classList.toggle('acik', maskDown && !!W?.arcOn);
-    maskFilter.style.opacity = maskDown ? (W?.arcOn ? 1 : 0.35) : 0;
+    const lit = maskDown && !!W?.arcOn;
+    maskFilter.classList.toggle('indi', maskDown);
+    maskFilter.classList.toggle('karanlik', lit);
+    maskFrame.classList.toggle('indi', maskDown);
   }
 
   const arcSound = new ArcSound();
@@ -593,10 +606,10 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
       arcGlow.visible = arcCore.visible = true;
       arcGlow.position.copy(arcP); arcCore.position.copy(arcP);
       const fl = 0.75 + Math.random() * 0.5;
-      arcGlow.scale.setScalar((0.26 + longArc * 0.22) * fl);
-      arcCore.scale.setScalar(0.05 * fl);
+      arcGlow.scale.setScalar((maskDown ? 0.42 : 0.26) * (1 + longArc * 0.8) * fl);
+      arcCore.scale.setScalar((maskDown ? 0.08 : 0.05) * fl);
       arcLight.position.copy(arcP).y += 0.08;
-      arcLight.intensity = (1.6 + Math.random() * 1.2) * (1 + longArc * 0.6);
+      arcLight.intensity = (2.2 + Math.random() * 1.4) * (1 + longArc * 0.6);
       const rate = 120 * (1 + longArc * 2.5 + ampHi * 1.5);
       const nSp = Math.floor(rate * dt + Math.random());
       for (let i = 0; i < nSp; i++) emitSpark(arcP, 0.8 + longArc + ampHi * 0.6);
@@ -670,7 +683,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     const latShift = Math.max(-LAT_MAX, Math.min(LAT_MAX, W.lat)) * 0.6;
     if (W.sm.fillet) {
       const angleShift = P.angleOk ? 0 : (P.chosenAngle === 90 ? -0.25 : 0.25);
-      c.addScaledVector(out, (w * (0.28 + angleShift) + latShift) * S); c.y += (w * (0.22 - angleShift * 0.6)) * S;
+      c.addScaledVector(out, (w * (0.17 + angleShift) + latShift) * S); c.y += (w * (0.17 - angleShift * 0.6)) * S;
     } else {
       c.addScaledVector(out, latShift * S); c.y += hgt * 0.15 * S;
     }
@@ -678,16 +691,20 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     const m4 = new THREE.Matrix4();
     const qq = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), tan);
     if (W.sm.fillet) qq.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), P.angleOk ? Math.PI / 4 : 0));
-    m4.compose(c, qq, new THREE.Vector3(CELL * 1.35, hgt, w / 2));
+    m4.compose(c, qq, new THREE.Vector3(CELL * 1.9, hgt * 0.8, w / 2));
     // transform into part-local space (bead mesh lives inside the part group)
     const inv = new THREE.Matrix4().copy(P.grp.matrixWorld).invert();
     m4.premultiply(inv);
     const idx = P.beadMesh.count++;
     if (idx >= 900) { P.beadMesh.count = 900; return; }
     P.beadMesh.setMatrixAt(idx, m4);
-    P.beadMesh.setColorAt(idx, tmpC.setRGB(1, 0.78, 0.35));
+    P.beadMesh.setColorAt(idx, SLAG);
     P.beadMesh.instanceMatrix.needsUpdate = true; P.beadMesh.instanceColor.needsUpdate = true;
+    const hm = m4.clone().multiply(new THREE.Matrix4().makeScale(1.12, 1.12, 1.12));
+    P.heat.setMatrixAt(idx, hm); P.heat.count = idx + 1;
+    P.heat.setColorAt(idx, tmpC.setRGB(1, 0.55, 0.12)); P.heat.instanceMatrix.needsUpdate = true; P.heat.instanceColor.needsUpdate = true;
     P.beadHot.push({ idx, age: 0 });
+    P.beadLocal[idx] = new THREE.Vector3().setFromMatrixPosition(m4); P.beadClean[idx] = false;
     // porosity on long arc
     if (flags.uzunArk && Math.random() < 0.35 && P.pores.count < 200) {
       const pp = c.clone(); pp.y += hgt * 0.55 * S; pp.addScaledVector(tan, (Math.random() - 0.5) * 2 * S);
@@ -725,13 +742,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     holder.visible = false;
     hint(null);
     P.seamIdx++;
-    if (P.seamIdx < P.seams.length) {
-      bigText('DİKİŞ TAMAM', 'sari', 'Parça çevriliyor…', 900);
-      setTimeout(() => { if (G.phase !== 'bitti') beginSeam(); }, 700);
-      G.phase = 'bekle';
-    } else {
-      G.phase = 'curuf'; P.slagT = 0;
-    }
+    startChipping();
   }
 
   // ------------------------------------------------------------ break test + scoring
@@ -836,6 +847,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
         touchMode
           ? h('li', { html: '<b>Ark boyu:</b> Elektrot eridikçe ark uzar. Parmağını hafif <b>aşağı</b> indirerek yaklaştır, fazla inersen yapışır. Yani parmak <b>sağ-aşağı çapraz</b> gider.' })
           : h('li', { html: '<b>Ark boyu:</b> Elektrot eridikçe ark uzar. <b>BESLE</b> (Boşluk / sağ tık / sarı tuş) ile yaklaştır, ama yapıştırma!' }),
+        h('li', { html: '<b>Cüruf:</b> Her dikişten sonra cüruf kabuğunu <b>çekiçle vurarak</b> kır. Temizlenmeden test yapılmaz.' }),
       ),
       h('details', { class: 'ipucu-tablo' }, h('summary', {}, '📘 Akımı nasıl bulurum?'), h('div', { html: 'Parça kartındaki elektrot çapını tabloda bul, seçeneklerden aralığın içindekini seç.' + AKIM_TABLOSU_HTML })),
       h('div', { class: 'not', style: { marginBottom: '12px' } }, 'Oyunda süreler hızlandırılmıştır; akım aralıkları ve açılar gerçek atölye değerleridir.'),
@@ -871,12 +883,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
       } else if (G.phase === 'kaynak' && W) {
         weldStep(dt);
       } else if (G.phase === 'curuf') {
-        P.slagT += dt;
-        if (P.slagT > 0.15 && !P.slagDone) {
-          P.slagDone = true; sfx.fis();
-          bigText('CÜRUF TEMİZLENDİ', 'sari', '', 700);
-        }
-        if (P.slagT > 0.9) runTest();
+        chipStep(dt);
       } else if (G.phase === 'test') {
         testStep(dt);
       } else if (G.phase === 'cikis') {
@@ -902,6 +909,14 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
       if (sparkLife[i] <= 0) sparkPos[i * 3 + 1] = -99;
     }
     sparkGeo.attributes.position.needsUpdate = true;
+    for (let i = 0; i < NC; i++) {
+      if (chipLife[i] <= 0) continue;
+      chipLife[i] -= dt; chipVel[i * 3 + 1] -= 9.8 * dt * 0.5;
+      chipPos[i * 3] += chipVel[i * 3] * dt; chipPos[i * 3 + 1] += chipVel[i * 3 + 1] * dt; chipPos[i * 3 + 2] += chipVel[i * 3 + 2] * dt;
+      if (chipPos[i * 3 + 1] < 0.001) { chipPos[i * 3 + 1] = 0.001; chipVel[i * 3] = chipVel[i * 3 + 1] = chipVel[i * 3 + 2] = 0; }
+      if (chipLife[i] <= 0) chipPos[i * 3 + 1] = -99;
+    }
+    chipGeo.attributes.position.needsUpdate = true;
     for (const k of smokes) {
       if (k.life <= 0) continue;
       k.life -= dt;
@@ -915,8 +930,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
     const follow = W && G.phase === 'kaynak' ? holder.position : null;
     const tp = camBase.pos.clone(), tl = camBase.look.clone();
     if (follow) {
-      const f = touchMode ? 0.95 : 0.35;
-      tp.x += follow.x * f; tl.x += follow.x * (touchMode ? 1 : 0.5); tl.z += (follow.z - 0.1) * 0.3;
+      if (touchMode) { tp.x += follow.x * 0.95; tl.x += follow.x; tl.z += (follow.z - 0.1) * 0.3; }
     }
     if (G.phase === 'test') { tp.add(new THREE.Vector3(0.6, 0.1, 0.5)); }
     const k = 1 - Math.pow(0.02, dt);
@@ -927,23 +941,120 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
 
     if (centerTimer > 0) { centerTimer -= dt; if (centerTimer <= 0) centerEl.innerHTML = ''; }
     if (!(G.phase === 'kaynak' && W?.arcOn)) { arcGlow.visible = arcCore.visible = false; arcLight.intensity = 0; }
+    const lensTarget = maskDown && W?.arcOn ? 0.16 : 1;
+    lensK += (lensTarget - lensK) * Math.min(1, dt * 25);
+    hemi.intensity = LIGHT.hemi * lensK; key.intensity = LIGHT.key * lensK;
+    if (env) scene.environmentIntensity = LIGHT.env * lensK;
+    if (!maskDown && W?.arcOn) { renderer.toneMappingExposure = 1.6; } else renderer.toneMappingExposure = 1;
     machine.update(dt, !!W?.arcOn);
   }
 
   function cool(dt) {
     if (!P.beadHot.length) return;
-    const slag = G.phase === 'curuf' && P.slagT > 0.15 || G.phase === 'test' || G.phase === 'cikis';
-    let any = false;
     for (let i = P.beadHot.length - 1; i >= 0; i--) {
       const b = P.beadHot[i];
       b.age += dt;
-      const k = Math.min(1, b.age / 2.2);
-      if (slag) { tmpC.setRGB(0.6, 0.63, 0.68); P.beadHot.splice(i, 1); }
-      else tmpC.setRGB(1 - 0.72 * k, 0.78 - 0.55 * k, 0.35 - 0.12 * k); // orange → dark slag
-      P.beadMesh.setColorAt(b.idx, tmpC); any = true;
-      if (!slag && k >= 1) b.age = 2.2; // keep in list until slag removal
+      const k = Math.min(1, b.age / 2.6), e = Math.pow(1 - k, 1.6); // white-orange → dull red → black (additive = invisible)
+      tmpC.setRGB(1.0 * e, (0.55 * e) * e, 0.12 * e * e * e);
+      P.heat.setColorAt(b.idx, tmpC);
+      if (k >= 1) P.beadHot.splice(i, 1);
     }
-    if (any) P.beadMesh.instanceColor.needsUpdate = true;
+    P.heat.instanceColor.needsUpdate = true;
+  }
+
+  // ------------------------------------------------------------ slag chipping (cüruf kırma)
+  const hammer = new THREE.Group();
+  {
+    const handleM = part(new THREE.CylinderGeometry(0.012, 0.014, 0.28, 10), 0, { mat: new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.7 }) });
+    handleM.position.y = 0.14; hammer.add(handleM);
+    const headM = part(new THREE.BoxGeometry(0.16, 0.022, 0.022), 0, { mat: new THREE.MeshStandardMaterial({ color: 0x3a3d42, metalness: 0.8, roughness: 0.35 }) });
+    headM.position.y = 0.285; hammer.add(headM);
+    const tip = part(new THREE.ConeGeometry(0.013, 0.05, 4), 0, { mat: headM.material });
+    tip.rotation.z = Math.PI / 2; tip.position.set(-0.1, 0.285, 0); hammer.add(tip);
+  }
+  hammer.visible = false; scene.add(hammer);
+  const chipGeo = new THREE.BufferGeometry();
+  const NC = 160, chipPos = new Float32Array(NC * 3), chipVel = new Float32Array(NC * 3), chipLife = new Float32Array(NC);
+  for (let i = 0; i < NC; i++) chipPos[i * 3 + 1] = -99;
+  chipGeo.setAttribute('position', new THREE.BufferAttribute(chipPos, 3));
+  const chips = new THREE.Points(chipGeo, new THREE.PointsMaterial({ size: 0.012, color: 0x2a2622 }));
+  chips.frustumCulled = false; scene.add(chips);
+  let chipIdx = 0;
+
+  function startChipping() {
+    G.phase = 'curuf';
+    const from = P.chipFrom || 0;
+    P.chipRange = [from, P.beadMesh.count];
+    P.chipFrom = P.beadMesh.count;
+    P.swing = 0;
+    if (maskDown) { maskDown = false; updateMask(); }
+    const total = P.chipRange[1] - P.chipRange[0];
+    if (total <= 0) return afterChipping();
+    bigText('CÜRUFU KIR!', 'sari', touchMode ? 'Dikişin üstüne dokunarak çekiçle vur' : 'Dikişin üstüne tıklayarak çekiçle vur', 1300);
+    hint('Çekiçle <b>dikişe vur</b>, cüruf kabuğunu kır. (Maske kalktı, gözlük takılı.)');
+  }
+
+  function chipAt(clientX, clientY) {
+    const r = renderer.domElement.getBoundingClientRect();
+    ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    P.grp.updateMatrixWorld(true);
+    // nearest slag-covered bead to the ray
+    let best = -1, bestD = Infinity;
+    const wp = new THREE.Vector3();
+    for (let i = P.chipRange[0]; i < P.chipRange[1]; i++) {
+      wp.copy(P.beadLocal[i]).applyMatrix4(P.grp.matrixWorld);
+      const d = ray.ray.distanceToPoint(wp) / S;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    const reach = touchMode ? 40 : 22; // mm
+    if (best < 0 || bestD > reach) { sfx.click(); return; }
+    const center = new THREE.Vector3().copy(P.beadLocal[best]);
+    let n = 0;
+    for (let i = P.chipRange[0]; i < P.chipRange[1]; i++) {
+      if (P.beadClean[i]) continue;
+      if (P.beadLocal[i].distanceTo(center) / S <= 15) { P.beadClean[i] = true; P.beadMesh.setColorAt(i, CLEAN); n++; }
+    }
+    P.beadMesh.instanceColor.needsUpdate = true;
+    const hitW = center.clone().applyMatrix4(P.grp.matrixWorld);
+    hammer.visible = true; hammer.position.copy(hitW); P.swing = 0.18;
+    sfx.cip();
+    for (let i = 0; i < (n ? 18 : 4); i++) {
+      const j = chipIdx++ % NC;
+      chipPos[j * 3] = hitW.x; chipPos[j * 3 + 1] = hitW.y + 0.004; chipPos[j * 3 + 2] = hitW.z;
+      const a = Math.random() * Math.PI * 2, sp = 0.3 + Math.random() * 0.7;
+      chipVel[j * 3] = Math.cos(a) * sp; chipVel[j * 3 + 1] = 0.6 + Math.random() * 0.9; chipVel[j * 3 + 2] = Math.sin(a) * sp;
+      chipLife[j] = 0.8;
+    }
+    let clean = 0;
+    for (let i = P.chipRange[0]; i < P.chipRange[1]; i++) if (P.beadClean[i]) clean++;
+    if (clean / (P.chipRange[1] - P.chipRange[0]) >= 0.85) {
+      for (let i = P.chipRange[0]; i < P.chipRange[1]; i++) { P.beadClean[i] = true; P.beadMesh.setColorAt(i, CLEAN); }
+      P.beadMesh.instanceColor.needsUpdate = true;
+      P.chipDoneT = 0.5;
+      bigText('TEMİZ!', 'iyi', '', 600);
+    }
+  }
+
+  function chipStep(dt) {
+    if (P.swing > 0) {
+      P.swing -= dt;
+      const k = Math.max(0, P.swing / 0.18);
+      hammer.rotation.set(0, 0.6, -0.2 - Math.sin(k * Math.PI) * 0.9);
+    } else hammer.rotation.set(0, 0.6, -0.2);
+    if (P.chipDoneT != null) {
+      P.chipDoneT -= dt;
+      if (P.chipDoneT <= 0) { P.chipDoneT = null; afterChipping(); }
+    }
+  }
+
+  function afterChipping() {
+    hammer.visible = false; hint(null);
+    if (P.seamIdx < P.seams.length) {
+      bigText('DİKİŞ TAMAM', 'sari', 'Parça çevriliyor…', 900);
+      G.phase = 'bekle';
+      setTimeout(() => { if (G.phase !== 'bitti') beginSeam(); }, 600);
+    } else runTest();
   }
 
   let ended = false;
@@ -983,7 +1094,7 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
   function dispose() {
     cleanupInput();
     arcSound.stop();
-    hud.remove(); maskFilter.remove(); flash.remove(); setupEl?.remove(); introCard?.remove();
+    hud.remove(); maskFilter.remove(); maskFrame.remove(); flash.remove(); renderer.toneMappingExposure = 1; setupEl?.remove(); introCard?.remove();
     document.querySelectorAll('.bulent').forEach(b => b.remove());
     document.body.classList.remove('dokunmatik');
     disposeTree(scene);
@@ -999,6 +1110,12 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
         return W.wpts.map(p => { const v = p.clone().project(camera); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; });
       },
       arc: () => W ? W.arc : null,
+      slagScreen() {
+        if (!P || G.phase !== 'curuf') return [];
+        const r = renderer.domElement.getBoundingClientRect(); const out = [];
+        for (let i = P.chipRange[0]; i < P.chipRange[1]; i++) if (!P.beadClean[i]) { const v = P.beadLocal[i].clone().applyMatrix4(P.grp.matrixWorld).project(camera); out.push({ x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }); }
+        return out;
+      },
     };
   }
 
@@ -1006,6 +1123,9 @@ export function createGame({ renderer, profile, config, onExit, onFinish }) {
 }
 
 // ------------------------------------------------------------------ helpers
+const SLAG = new THREE.Color(0.11, 0.095, 0.085);
+const CLEAN = new THREE.Color(0.3, 0.315, 0.34);
+function P0len(def) { return def.boy ? def.boy + Math.round((Math.random() - 0.5) * 40 / 10) * 10 : 0; } // ±20 mm variety
 function dTxt(d) { return (d % 1 ? String(d) : d.toFixed(1)).replace(".", ","); }
 function easeOut(k) { return 1 - Math.pow(1 - k, 3); }
 function easeIn(k) { return k * k * k; }
@@ -1034,10 +1154,10 @@ function disposeTree(root) {
 // ------------------------------------------------------------------ environment
 function buildBooth(scene) {
   // floor
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), toon(0x55575c));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshStandardMaterial({ color: 0x8a8a86, map: grainTexture('beton', 6), roughness: 0.92 }));
   floor.rotation.x = -Math.PI / 2; floor.position.y = -0.92; floor.receiveShadow = true; scene.add(floor);
   // welding table: thick steel top with slots + legs
-  const top = part(new THREE.BoxGeometry(4.2, 0.12, 2.4), 0x4a4f57, { t: 0.012 });
+  const top = part(new THREE.BoxGeometry(4.2, 0.12, 2.4), 0, { mat: new THREE.MeshStandardMaterial({ color: 0x6a6f76, map: grainTexture('celik', 3), metalness: 0.6, roughness: 0.62 }) });
   top.position.set(0, -0.06, -0.1); top.receiveShadow = true; scene.add(top);
   const slotMat = toon(0x2b2e34);
   for (let i = -3; i <= 3; i++) {
@@ -1056,7 +1176,7 @@ function buildBooth(scene) {
     const p = new THREE.Mesh(new THREE.BoxGeometry(0.06, 6, 0.04), panelMat);
     p.position.set(i * 1.8, 2, -2.57); scene.add(p);
   }
-  const curtainMat = new THREE.MeshToonMaterial({ color: 0xd2401f, transparent: true, opacity: 0.82, side: THREE.DoubleSide });
+  const curtainMat = new THREE.MeshStandardMaterial({ color: 0xc23a1c, transparent: true, opacity: 0.8, side: THREE.DoubleSide, roughness: 0.35 });
   for (const x of [-3.4, 3.4]) {
     const c = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 3, 12, 1), curtainMat);
     const pa = c.geometry.attributes.position;

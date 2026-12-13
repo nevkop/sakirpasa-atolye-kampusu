@@ -256,3 +256,13 @@ body.oyunda #ust-bar { display: none; }
 .ipucu-tablo b { color: var(--text); }
 .ayar-kart { max-height: 88vh; overflow-y: auto; }
 body.dokunmatik .k-btn.besle { display: none; }
+
+/* Welding helmet: auto-darkening lens + helmet frame */
+.maske-cam { position: fixed; inset: 0; z-index: 25; pointer-events: none; background: #a9c7a0; mix-blend-mode: multiply; opacity: 0; transition: opacity .12s, background-color .05s; }
+.maske-cam.indi { opacity: .5; }
+.maske-cam.indi.karanlik { background: #2c6a38; opacity: .82; }
+.maske-cerceve { position: fixed; inset: 0; z-index: 26; pointer-events: none; overflow: hidden; opacity: 0; visibility: hidden; transform: translateY(-40%); transition: transform .2s cubic-bezier(.5,0,.6,1), opacity .2s, visibility 0s .2s; }
+.maske-cerceve.indi { opacity: 1; visibility: visible; transform: translateY(0); transition: transform .2s cubic-bezier(.5,0,.6,1), opacity .12s, visibility 0s; }
+.maske-pencere { position: absolute; left: 50%; top: 47%; width: min(88vw, 1100px); height: min(58vh, 560px); transform: translate(-50%, -50%);
+  border-radius: 22px; border: 5px solid #1a1b1f; box-shadow: 0 0 0 200vmax rgba(16,17,20,.97), inset 0 0 50px rgba(0,0,0,.85), inset 0 0 0 2px rgba(255,255,255,.06); }
+.maske-etiket { position: absolute; left: 50%; top: calc(47% + min(29vh, 280px) + 10px); transform: translateX(-50%); font-size: 11px; font-weight: 800; letter-spacing: 1px; color: #6b7078; }

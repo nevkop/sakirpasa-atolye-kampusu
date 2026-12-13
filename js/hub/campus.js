@@ -1,6 +1,6 @@
 // 3D campus hub: courtyard, main school building, one workshop per department.
 import * as THREE from 'three';
-import { toon, part, textTexture, INK } from '../core/toon.js';
+import { toon, part, textTexture, grainTexture, INK } from '../core/toon.js';
 import { DEPARTMENTS } from '../config.js';
 import { OrbitControls } from '../../vendor/OrbitControls.js';
 
@@ -12,8 +12,8 @@ export function createCampus(renderer) {
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
 
   // ---- light: warm key, cool fill
-  scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x6b5a3a, 1.1));
-  const sun = new THREE.DirectionalLight(0xfff0d6, 2.2);
+  scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x6b5a3a, 0.75));
+  const sun = new THREE.DirectionalLight(0xfff0d6, 2.0);
   sun.position.set(18, 28, 14);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
@@ -24,7 +24,7 @@ export function createCampus(renderer) {
   // ---- ground
   const grass = new THREE.Mesh(new THREE.CircleGeometry(80, 48), toon(0x7cc35a));
   grass.rotation.x = -Math.PI / 2; grass.receiveShadow = true; scene.add(grass);
-  const yard = new THREE.Mesh(new THREE.CircleGeometry(21, 48), toon(0xb9b3a6));
+  const yard = new THREE.Mesh(new THREE.CircleGeometry(21, 48), new THREE.MeshStandardMaterial({ color: 0x9a948a, map: grainTexture('beton', 8), roughness: 0.95 }));
   yard.rotation.x = -Math.PI / 2; yard.position.y = 0.02; yard.receiveShadow = true; scene.add(yard);
   // walkway to each workshop + to main building
   const pathMat = toon(0xd8d0bf);

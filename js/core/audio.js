@@ -59,6 +59,8 @@ export const sfx = {
   yapisma() { tone(140, 0.2, { type: 'square', gain: 0.25, slide: -60 }); noise(0.1, { freq: 300, gain: 0.3 }); },
   bulent() { tone(300, 0.15, { type: 'sawtooth', gain: 0.15, slide: 200 }); tone(500, 0.25, { type: 'sawtooth', gain: 0.15, slide: -250, delay: 0.15 }); },
   fis() { noise(0.35, { freq: 5000, q: 0.5, type: 'highpass', gain: 0.25, decay: 0.3 }); },
+  cip() { noise(0.08, { freq: 3800, q: 2, gain: 0.5, decay: 0.07 }); tone(1800, 0.05, { type: 'square', gain: 0.08 }); },
+  maske() { tone(120, 0.12, { type: 'triangle', gain: 0.35, slide: -40 }); noise(0.06, { freq: 900, gain: 0.2 }); },
   bitis() { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.3, { type: 'triangle', gain: 0.25, delay: i * 0.12 })); },
 };
 

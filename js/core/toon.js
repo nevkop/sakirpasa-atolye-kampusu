@@ -1,4 +1,7 @@
-// Shared cel-shading helpers: 4-step toon ramp, ink outlines, canvas text textures.
+// Shared material helpers. User feedback (2026-12-13): the cartoon look was too much, so the
+// default is now a realistic PBR look (MeshStandardMaterial, no ink outlines). Set REALISTIC=false
+// to get the old cel-shaded style back.
+export const REALISTIC = true;
 import * as THREE from 'three';
 
 export const INK = 0x0c0b14;
@@ -14,6 +17,7 @@ export function gradientMap() {
 }
 
 export function toon(color, extra = {}) {
+  if (REALISTIC) return new THREE.MeshStandardMaterial({ color, roughness: 0.78, metalness: 0.04, ...extra });
   return new THREE.MeshToonMaterial({ color, gradientMap: gradientMap(), ...extra });
 }
 
@@ -43,7 +47,7 @@ export function outline(mesh, t = 0.03) {
 export function part(geo, color, { t = 0.03, cast = true, receive = true, mat } = {}) {
   const m = new THREE.Mesh(geo, mat || toon(color));
   m.castShadow = cast; m.receiveShadow = receive;
-  if (t > 0) outline(m, t);
+  if (t > 0 && !REALISTIC) outline(m, t);
   return m;
 }
 
@@ -91,4 +95,39 @@ export function glowTexture() {
   g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
   glowTex = new THREE.CanvasTexture(cv);
   return glowTex;
+}
+
+// Procedural grain texture (mill scale on steel, concrete, etc.). Tinted by the material color.
+const grainCache = {};
+export function grainTexture(kind = 'celik', repeat = 1) {
+  const key = kind + repeat;
+  if (grainCache[key]) return grainCache[key];
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#c8c8c8'; g.fillRect(0, 0, 256, 256);
+  const img = g.getImageData(0, 0, 256, 256), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (Math.random() - 0.5) * (kind === 'beton' ? 60 : 26);
+    d[i] += n; d[i + 1] += n; d[i + 2] += n;
+  }
+  g.putImageData(img, 0, 0);
+  // blotches / streaks
+  for (let i = 0; i < (kind === 'beton' ? 70 : 40); i++) {
+    const x = Math.random() * 256, y = Math.random() * 256, r = 6 + Math.random() * (kind === 'beton' ? 30 : 18);
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    const v = kind === 'beton' ? (Math.random() < 0.5 ? '90,90,90' : '235,235,235') : (Math.random() < 0.6 ? '70,75,85' : '230,230,230');
+    gr.addColorStop(0, 'rgba(' + v + ',0.14)'); gr.addColorStop(1, 'rgba(' + v + ',0)');
+    g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  if (kind === 'celik') {
+    g.globalAlpha = 0.18;
+    for (let i = 0; i < 120; i++) { g.fillStyle = Math.random() < 0.5 ? '#ffffff' : '#555a66'; g.fillRect(0, Math.random() * 256, 256, 1); }
+    g.globalAlpha = 1;
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  grainCache[key] = tex;
+  return tex;
 }

@@ -12,7 +12,7 @@ export const DEPARTMENTS = [
       {
         id: 'kaynak', ad: 'Kaynak Atölyesi', ikon: '⚡', durum: 'aktif',
         aciklama: 'Her turda farklı bir parça: alın, T, bindirme, boru flanşı. Akımı seç, dikişi çek, kırılma testini geç.',
-        sure: 90, maxPuan: 60000,
+        sure: 180, maxPuan: 150000,
         yukle: () => import('./games/metal/game.js'),
         rehber: () => import('./games/metal/rehber.js'),
       },
