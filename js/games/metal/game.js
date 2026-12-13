@@ -1,0 +1,1082 @@
+// Metal · Kaynak Atölyesi — single-player, 90 s time attack, stick (örtülü elektrot) welding.
+import * as THREE from 'three';
+import { toon, part, textTexture, glowTexture, INK } from '../../core/toon.js';
+import { h, fmt, BULENT_SVG } from '../../core/ui.js';
+import { sfx, ArcSound } from '../../core/audio.js';
+import { PARCALAR, ELEKTROT, ACI_SECENEKLERI, KUSURLAR, partSequence } from './parts.js';
+
+const S = 0.01;              // world units per mm
+const CELL = 3;              // mm per bead cell
+const V_MIN = 30, V_MAX = 62; // ideal travel speed band (game-time mm/s; real welding is slower)
+const V_SCALE = 100;          // gauge full scale
+const ARC_FULL = 2.2;         // gauge full scale (× electrode diameter) → arc goes out here
+const ARC_OK = [0.66, 1.36];  // ideal arc length band (× d) ≈ "arc length ≈ core diameter"
+const ARC_STICK = 0.3;        // below → electrode sticks
+const BURN = 0.6, FEED = 1.6; // × d per second
+const LAT_OK = 4, LAT_MAX = 14; // mm sideways tolerance
+const TEST_PASS = 60;           // seam quality needed to survive the break test
+
+export function createGame({ renderer, profile, config, onExit, onFinish }) {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1b1d24);
+  scene.fog = new THREE.Fog(0x1b1d24, 9, 22);
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 60);
+  const camBase = { pos: new THREE.Vector3(0, 1.95, 1.95), look: new THREE.Vector3(0, 0.02, 0.1) };
+  const camCur = { pos: camBase.pos.clone(), look: camBase.look.clone() };
+  let camShake = 0;
+  camera.position.copy(camBase.pos); camera.lookAt(camBase.look);
+
+  // ------------------------------------------------------------ lights
+  scene.add(new THREE.HemisphereLight(0xffe2c4, 0x2a2f3a, 1.0));
+  const key = new THREE.DirectionalLight(0xfff1dc, 1.7);
+  key.position.set(-2.5, 6, 3.5); key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.5, far: 15 });
+  key.shadow.bias = -0.0005;
+  scene.add(key);
+  const arcLight = new THREE.PointLight(0xb9d4ff, 0, 2.5, 2);
+  scene.add(arcLight);
+
+  buildBooth(scene);
+  const machine = buildMachine(scene);
+
+  // ------------------------------------------------------------ electrode holder
+  const holder = new THREE.Group();
+  const rodMat = toon(0x8a6f4d);
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8), rodMat);
+  holder.add(rod);
+  const tipGlow = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd080 }));
+  holder.add(tipGlow);
+  const handle = new THREE.Group();
+  const jaw = part(new THREE.BoxGeometry(0.09, 0.07, 0.06), 0x3a3d45, { t: 0.008 }); handle.add(jaw);
+  const grip = part(new THREE.CylinderGeometry(0.045, 0.05, 0.42, 12), 0xe8a020, { t: 0.01 });
+  grip.position.y = 0.25; handle.add(grip);
+  const cable = part(new THREE.CylinderGeometry(0.025, 0.025, 1.2, 8), 0x15161a, { t: 0.006 });
+  cable.position.y = 1.0; handle.add(cable);
+  holder.add(handle);
+  holder.visible = false;
+  scene.add(holder);
+
+  function setElectrodeLength(mm, d) {
+    const L = mm * S;
+    rod.scale.set(d * S / 2, L, d * S / 2);
+    rod.position.y = L / 2;
+    tipGlow.scale.setScalar(d * S * 0.7);
+    handle.position.y = L + 0.03;
+  }
+
+  // ------------------------------------------------------------ FX: arc glow, sparks, smoke
+  const glowMat = new THREE.SpriteMaterial({ map: glowTexture(), color: 0x8fb4ff, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+  const arcGlow = new THREE.Sprite(glowMat); arcGlow.visible = false; scene.add(arcGlow);
+  const arcCore = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffffff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  arcCore.visible = false; scene.add(arcCore);
+
+  const NS = 260;
+  const sparkGeo = new THREE.BufferGeometry();
+  const sparkPos = new Float32Array(NS * 3), sparkVel = new Float32Array(NS * 3), sparkLife = new Float32Array(NS);
+  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+  const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({ size: 0.035, map: glowTexture(), color: 0xffb347, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  sparks.frustumCulled = false; scene.add(sparks);
+  for (let i = 0; i < NS; i++) sparkPos[i * 3 + 1] = -99;
+  let sparkIdx = 0;
+  function emitSpark(p, power = 1) {
+    const i = sparkIdx++ % NS;
+    sparkPos[i * 3] = p.x; sparkPos[i * 3 + 1] = p.y; sparkPos[i * 3 + 2] = p.z;
+    const a = Math.random() * Math.PI * 2, sp = (0.6 + Math.random() * 1.6) * power;
+    sparkVel[i * 3] = Math.cos(a) * sp; sparkVel[i * 3 + 1] = (0.8 + Math.random() * 1.8) * power; sparkVel[i * 3 + 2] = Math.sin(a) * sp;
+    sparkLife[i] = 0.25 + Math.random() * 0.45;
+  }
+
+  const smokeMat = new THREE.SpriteMaterial({ map: glowTexture(), color: 0x8c8f99, transparent: true, opacity: 0.0, depthWrite: false });
+  const smokes = [];
+  for (let i = 0; i < 18; i++) { const s = new THREE.Sprite(smokeMat.clone()); s.visible = false; scene.add(s); smokes.push({ s, life: 0 }); }
+  let smokeIdx = 0;
+  function emitSmoke(p) {
+    const k = smokes[smokeIdx++ % smokes.length];
+    k.s.position.copy(p); k.s.visible = true; k.life = 1.6; k.s.scale.setScalar(0.08);
+  }
+
+  // ------------------------------------------------------------ HUD
+  const hud = h('div', { class: 'hud' });
+  const timeEl = h('div', { class: 'hud-kutu sure' }, config.sure);
+  const scoreEl = h('div', { class: 'p' }, '0');
+  const comboEl = h('div', { class: 'kombo' }, '');
+  const partEl = h('div', { class: 'hud-kutu parca-ad' }, '');
+  const exitBtn = h('button', { class: 'cikis', onclick: () => { cleanupInput(); onExit(); } }, '✕ Çık');
+  hud.append(h('div', { class: 'ust' },
+    h('div', {}, timeEl, exitBtn),
+    partEl,
+    h('div', { class: 'hud-kutu puan-k' }, scoreEl, comboEl)));
+  const gauge = (title) => {
+    const val = h('b', {}, '–');
+    const needle = h('div', { class: 'ibre', style: { left: '50%' } });
+    const el = h('div', { class: 'olcer' }, h('div', { class: 'baslik' }, h('span', {}, title), val), h('div', { class: 'serit' }, needle));
+    return { el, val, needle };
+  };
+  const gSpeed = gauge('İlerleme hızı');
+  const gArc = gauge('Ark boyu');
+  hud.append(h('div', { class: 'olcerler' }, gSpeed.el, gArc.el));
+  const feedBtn = h('button', { class: 'k-btn besle' }, 'BESLE', h('span', { class: 'tus' }, 'Boşluk / sağ tık'));
+  const maskBtn = h('button', { class: 'k-btn maske' }, 'MASKE', h('span', { class: 'tus' }, 'M'));
+  hud.append(h('div', { class: 'kontroller' }, maskBtn, feedBtn));
+  const hintEl = h('div', { class: 'ipucu-serit', style: { display: 'none' } });
+  hud.append(hintEl);
+  const centerEl = h('div', { class: 'mesaj-orta' });
+  hud.append(centerEl);
+  const reportEl = h('div', { class: 'rapor' });
+  hud.append(reportEl);
+  const maskFilter = h('div', { class: 'maske-filtre' });
+  const flash = h('div', { class: 'flas' });
+  document.body.append(maskFilter, flash, hud);
+
+  function hint(html) { if (!html) { hintEl.style.display = 'none'; return; } hintEl.innerHTML = html; hintEl.style.display = ''; }
+  let centerTimer = 0;
+  function bigText(text, cls = '', sub = '', ms = 1100) {
+    centerEl.innerHTML = '';
+    centerEl.append(h('div', { class: 'buyuk-yazi ' + cls }, text));
+    if (sub) centerEl.append(h('div', { class: 'kucuk-yazi' }, sub));
+    centerTimer = ms / 1000;
+  }
+
+  // ------------------------------------------------------------ game state
+  const seq = partSequence();
+  let seqIdx = 0;
+  const G = {
+    phase: 'intro', time: config.sure, score: 0, combo: 1, maxCombo: 1,
+    parts: 0, broken: 0, isg: 0, setupWrong: 0, qualities: [], defects: {},
+    elapsed: 0,
+  };
+  let P = null; // current part runtime
+
+  // input state
+  const input = { down: false, feed: false, x: 0, y: 0, touch: false };
+  let maskDown = false;
+
+  // ------------------------------------------------------------ part building
+  function buildPart(def) {
+    const grp = new THREE.Group();
+    const steel = 0x78808b, steel2 = 0x6c7480;
+    const t = def.kalinlik;
+    const A = new THREE.Group(), B = new THREE.Group();
+    grp.add(A, B);
+    const seams = []; // { pts:[Vector3 local], out:[Vector3 local], yaw }
+    const box = (w, hgt, d, color, x, y, z, parent) => {
+      const m = part(new THREE.BoxGeometry(w * S, hgt * S, d * S), color, { t: 0.006 });
+      m.position.set(x * S, y * S, z * S); parent.add(m); return m;
+    };
+    const L = def.boy || 0;
+    const line = (z, y, out) => {
+      const pts = [], outs = [];
+      for (let x = -L / 2; x <= L / 2 + 0.01; x += 10) { pts.push(new THREE.Vector3(x * S, y * S, z * S)); outs.push(out.clone()); }
+      return { pts, outs };
+    };
+    if (def.tip === 'alin') {
+      box(L + 30, t, 70, steel, 0, t / 2, -36, A);
+      box(L + 30, t, 70, steel2, 0, t / 2, 36, B);
+      seams.push({ ...line(0, t, new THREE.Vector3(0, 0, 1)), yaw: 0, fillet: false });
+    } else if (def.tip === 't') {
+      box(L + 30, t, 120, steel, 0, t / 2, 0, A);
+      box(L + 30, 60, t, steel2, 0, t + 30, 0, B);
+      seams.push({ ...line(t / 2, t, new THREE.Vector3(0, 0, 1)), yaw: 0, fillet: true });
+      if (def.ikiTaraf) {
+        const s2 = line(-t / 2, t, new THREE.Vector3(0, 0, -1));
+        s2.pts.reverse(); s2.outs.reverse();
+        seams.push({ ...s2, yaw: Math.PI, fillet: true });
+      }
+    } else if (def.tip === 'bindirme') {
+      box(L + 30, t, 90, steel, 0, t / 2, 25, A);
+      box(L + 30, t, 90, steel2, 0, t * 1.5, -25, B);
+      seams.push({ ...line(20, t, new THREE.Vector3(0, 0, 1)), yaw: 0, fillet: true });
+    } else if (def.tip === 'boru') {
+      const r = def.yaricap, H = def.yukseklik;
+      const size = r * 2 + 90;
+      box(size, t, size, steel, 0, t / 2, 0, A);
+      const pipe = part(new THREE.CylinderGeometry(r * S, r * S, H * S, 32, 1, true), steel2, { t: 0.006 });
+      pipe.material.side = THREE.DoubleSide;
+      pipe.position.y = (t + H / 2) * S; B.add(pipe);
+      const rim = new THREE.Mesh(new THREE.RingGeometry((r - 3) * S, r * S, 32), toon(0x5d636c));
+      rim.rotation.x = -Math.PI / 2; rim.position.y = (t + H) * S + 0.0005; B.add(rim);
+      // two half-circles: front half (angles 180°→0° through +z), then rotate part 180°
+      for (let half = 0; half < 2; half++) {
+        const pts = [], outs = [];
+        const a0 = half === 0 ? Math.PI : 0, a1 = half === 0 ? 0 : -Math.PI;
+        for (let i = 0; i <= 24; i++) {
+          const a = a0 + (a1 - a0) * i / 24;
+          const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a) * (half === 0 ? 1 : 1));
+          // front half: sin(a) ≥ 0 → z ≥ 0 (towards camera)
+          if (half === 0) dir.set(Math.cos(a), 0, Math.sin(a));
+          else dir.set(Math.cos(a), 0, Math.sin(a));
+          pts.push(new THREE.Vector3(dir.x * r * S, t * S, dir.z * r * S));
+          outs.push(dir.clone());
+        }
+        seams.push({ pts, outs, yaw: half === 0 ? 0 : Math.PI, fillet: true, curved: true });
+      }
+    }
+    // chalk guide (soapstone mark) along every seam, drawn on the part
+    const dashGeo = new THREE.BoxGeometry(5 * S, 0.4 * S, 1.2 * S);
+    const dashMat = new THREE.MeshBasicMaterial({ color: 0xf3f0e6 });
+    for (const sm of seams) {
+      const total = polyLength(sm.pts);
+      const n = Math.floor(total / (10 * S));
+      const dashes = new THREE.InstancedMesh(dashGeo, dashMat, n);
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1);
+      for (let i = 0; i < n; i++) {
+        const { p, tan, out } = samplePoly(sm.pts, sm.outs, (i + 0.5) / n);
+        const pos = p.clone().addScaledVector(out, (sm.fillet ? 9 : 0) * S); pos.y += 0.3 * S;
+        q.setFromUnitVectors(new THREE.Vector3(1, 0, 0), tan);
+        m4.compose(pos, q, sc); dashes.setMatrixAt(i, m4);
+      }
+      sm.guide = dashes; grp.add(dashes);
+    }
+    // bead / spatter / pores (instanced)
+    const beadMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 10, 6), toon(0xffffff), 900);
+    beadMesh.count = 0; beadMesh.castShadow = true; beadMesh.frustumCulled = false;
+    beadMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    beadMesh.setColorAt(0, new THREE.Color());
+    grp.add(beadMesh);
+    const spatter = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 6, 4), toon(0x4a4c52), 400);
+    spatter.count = 0; spatter.frustumCulled = false; grp.add(spatter);
+    const pores = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 6, 4), new THREE.MeshBasicMaterial({ color: 0x050505 }), 200);
+    pores.count = 0; pores.frustumCulled = false; grp.add(pores);
+    return { grp, A, B, seams, beadMesh, spatter, pores };
+  }
+
+  function startPart() {
+    const def = seq[seqIdx++];
+    const built = buildPart(def);
+    const ed = ELEKTROT[def.elektrot];
+    P = {
+      def, ...built, seamIdx: 0, ed,
+      chosenAmp: null, chosenAngle: null, ampState: 'ok', angleOk: true,
+      seamResults: [], beadHot: [], electrodeMM: 160, isgHit: false,
+      yaw: 0, targetYaw: 0, enterT: 0,
+    };
+    P.grp.position.x = -4;
+    scene.add(P.grp);
+    partEl.innerHTML = '';
+    partEl.append(def.ad, h('small', {}, `${def.birlesim} · ${def.kalinlik} mm · Ø${String(def.elektrot).replace('.', ',')} elektrot`));
+    maskDown = false; updateMask();
+    reportEl.innerHTML = '';
+    G.phase = 'giris';
+    sfx.fis();
+  }
+
+  // ------------------------------------------------------------ setup card (amps + work angle)
+  let setupEl = null;
+  function openSetup() {
+    G.phase = 'ayar';
+    const def = P.def;
+    const ed = P.ed;
+    let answered = 0;
+    const done = () => { if (++answered === 2) setTimeout(() => { setupEl?.remove(); setupEl = null; beginSeam(); }, 900); };
+    const ampRow = h('div', { class: 'secenekler' });
+    const ampInfo = h('div', { class: 'not' });
+    ed.secenekler.forEach(a => {
+      const ok = a >= ed.aralik[0] && a <= ed.aralik[1];
+      const b = h('button', { class: 'secenek', onclick: () => {
+        if (P.chosenAmp != null) return;
+        P.chosenAmp = a;
+        P.ampState = ok ? 'ok' : (a < ed.aralik[0] ? 'dusuk' : 'yuksek');
+        [...ampRow.children].forEach((c, i) => {
+          const v = ed.secenekler[i]; c.disabled = true;
+          if (v >= ed.aralik[0] && v <= ed.aralik[1]) c.classList.add('dogru'); else if (c === b) c.classList.add('yanlis');
+        });
+        ampInfo.innerHTML = `Ø${String(def.elektrot).replace('.', ',')} rutil elektrot için üretici aralığı <b>${ed.aralik[0]}–${ed.aralik[1]} A</b>. Her zaman kutudaki değere bak.`;
+        machine.setAmps(a);
+        if (ok) { sfx.dogru(); addScore(100); } else { sfx.yanlis(); G.setupWrong++; addDefect(a < ed.aralik[0] ? 'dusukAkim' : 'yuksekAkim'); }
+        done();
+      } }, `${a} A`);
+      ampRow.append(b);
+    });
+    const angRow = h('div', { class: 'secenekler' });
+    const angInfo = h('div', { class: 'not' });
+    ACI_SECENEKLERI.forEach(a => {
+      const ok = a === def.aci;
+      const b = h('button', { class: 'secenek', onclick: () => {
+        if (P.chosenAngle != null) return;
+        P.chosenAngle = a; P.angleOk = ok;
+        [...angRow.children].forEach((c, i) => {
+          c.disabled = true;
+          if (ACI_SECENEKLERI[i] === def.aci) c.classList.add('dogru'); else if (c === b) c.classList.add('yanlis');
+        });
+        angInfo.innerHTML = def.aci === 45 ? 'Köşe dikişinde elektrot iki parçanın arasındaki açıyı ikiye böler: <b>45°</b>.' : 'Düz alın dikişinde elektrot parçaya <b>dik (90°)</b> tutulur.';
+        if (ok) { sfx.dogru(); addScore(100); } else { sfx.yanlis(); G.setupWrong++; addDefect('aci'); }
+        done();
+      } }, `${a}°`, h('small', {}, a === 45 ? 'eğik' : 'dik'));
+      angRow.append(b);
+    });
+    setupEl = h('div', { class: 'ayar-kart' }, h('div', { class: 'kart' },
+      h('div', { class: 'alt-baslik' }, `Parça ${G.parts + 1} · ${def.birlesim}`),
+      h('h2', {}, def.ad),
+      h('p', { style: { margin: '4px 0' } }, def.aciklama),
+      h('div', { class: 'parca-bilgi' },
+        h('div', { class: 'bilgi-cip' }, h('span', {}, 'Malzeme kalınlığı'), `${def.kalinlik} mm`),
+        h('div', { class: 'bilgi-cip' }, h('span', {}, 'Elektrot'), `Ø${String(def.elektrot).replace('.', ',')} mm rutil`),
+        h('div', { class: 'bilgi-cip' }, h('span', {}, 'Dikiş'), P.seams.length > 1 ? `${P.seams.length} parça` : 'tek')),
+      h('div', { class: 'secim-grup' }, h('div', { class: 'soru' }, '1) Makinede akımı kaça ayarlarsın?'), ampRow, ampInfo),
+      h('div', { class: 'secim-grup' }, h('div', { class: 'soru' }, '2) Elektrodun çalışma açısı?'), angRow, angInfo),
+    ));
+    document.body.append(setupEl);
+  }
+
+  // ------------------------------------------------------------ seams
+  let W = null; // current seam runtime
+  function beginSeam() {
+    const sm = P.seams[P.seamIdx];
+    P.targetYaw = sm.yaw;
+    G.phase = 'donus';
+    W = null;
+  }
+
+  function armSeam() {
+    const sm = P.seams[P.seamIdx];
+    P.grp.updateMatrixWorld(true);
+    const wpts = sm.pts.map(p => P.grp.localToWorld(p.clone()));
+    const rot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), P.grp.rotation.y);
+    const wouts = sm.outs.map(o => o.clone().applyQuaternion(rot));
+    const cum = [0];
+    for (let i = 1; i < wpts.length; i++) cum.push(cum[i - 1] + wpts[i].distanceTo(wpts[i - 1]) / S);
+    const L = cum[cum.length - 1];
+    const n = Math.max(8, Math.round(L / CELL));
+    W = {
+      sm, wpts, wouts, cum, L, n,
+      cells: new Float32Array(n).fill(-1), // -1 = not welded, else quality 0..100
+      cellFlags: Array.from({ length: n }, () => ({})),
+      s: 0, arcOn: false, needRestrike: false, stuck: 0, arc: 1.0, v: 0, lat: 0,
+      started: false, endReached: false, finishT: 0, lastS: null,
+      y: wpts[0].y,
+    };
+    // markers
+    W.startMark = marker('BAŞLA', '#2fbf5b', wpts[0]);
+    W.endMark = marker('BİTİŞ', '#e04848', wpts[wpts.length - 1]);
+    holder.visible = true;
+    setElectrodeLength(P.electrodeMM, P.def.elektrot);
+    G.phase = 'kaynak';
+    if (!maskDown) hint('Önce <b>MASKE</b>yi indir (M). Sonra yeşil <b>BAŞLA</b> noktasından basılı tutup dikiş boyunca sürükle.');
+    else hint('Yeşil <b>BAŞLA</b> noktasından basılı tutup sürükle. Ark uzarsa <b>BESLE</b>.');
+  }
+
+  function marker(text, color, p) {
+    const tex = textTexture(text, { w: 256, h: 96, bg: color, size: 56 });
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+    sp.scale.set(0.32, 0.12, 1); sp.position.copy(p).add(new THREE.Vector3(0, 0.2, 0.05));
+    sp.renderOrder = 10; scene.add(sp);
+    return sp;
+  }
+  function clearMarkers() {
+    for (const m of [W?.startMark, W?.endMark]) if (m) { scene.remove(m); m.material.map.dispose(); m.material.dispose(); }
+  }
+
+  // closest point on the seam polyline, optionally inside an [sLo, sHi] window (mm)
+  function project(p, sLo = 0, sHi = Infinity) {
+    let best = null;
+    const a = new THREE.Vector3(), ab = new THREE.Vector3(), ap = new THREE.Vector3();
+    for (let i = 0; i < W.wpts.length - 1; i++) {
+      if (W.cum[i + 1] < sLo || W.cum[i] > sHi) continue;
+      a.copy(W.wpts[i]); ab.subVectors(W.wpts[i + 1], a);
+      const len2 = ab.lengthSq();
+      let tt = len2 > 0 ? ap.subVectors(p, a).dot(ab) / len2 : 0;
+      tt = Math.max(0, Math.min(1, tt));
+      const q = a.clone().addScaledVector(ab, tt);
+      const d = q.distanceTo(p) / S;
+      const s = W.cum[i] + (W.cum[i + 1] - W.cum[i]) * tt;
+      if (s < sLo - 0.01 || s > sHi + 0.01) continue;
+      if (!best || d < best.d) best = { d, s, q, i, tt };
+    }
+    if (!best) return null;
+    const out = W.wouts[best.i].clone().lerp(W.wouts[Math.min(best.i + 1, W.wouts.length - 1)], best.tt).normalize();
+    const tan = new THREE.Vector3().subVectors(W.wpts[best.i + 1], W.wpts[best.i]).normalize();
+    // signed lateral offset (towards "out" is positive)
+    const lat = new THREE.Vector3().subVectors(p, best.q).dot(out) / S;
+    return { ...best, out, tan, lat };
+  }
+
+  function pointAt(s) {
+    let i = 0;
+    while (i < W.cum.length - 2 && W.cum[i + 1] < s) i++;
+    const tt = (s - W.cum[i]) / Math.max(1e-6, W.cum[i + 1] - W.cum[i]);
+    const p = W.wpts[i].clone().lerp(W.wpts[i + 1], Math.max(0, Math.min(1, tt)));
+    const out = W.wouts[i].clone().lerp(W.wouts[i + 1], Math.max(0, Math.min(1, tt))).normalize();
+    const tan = new THREE.Vector3().subVectors(W.wpts[i + 1], W.wpts[i]).normalize();
+    return { p, out, tan };
+  }
+
+  // ------------------------------------------------------------ input
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  function pointerWorld() {
+    const r = renderer.domElement.getBoundingClientRect();
+    const yOff = input.touch ? -70 : 0; // keep the finger from covering the arc
+    ndc.set(((input.x - r.left) / r.width) * 2 - 1, -((input.y + yOff - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    plane.constant = -(W ? W.y : 0);
+    const out = new THREE.Vector3();
+    return ray.ray.intersectPlane(plane, out) ? out : null;
+  }
+  const cv = renderer.domElement;
+  const onDown = e => {
+    if (e.button === 2) { input.feed = true; feedBtn.classList.add('basili'); return; }
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    input.down = true; input.touch = e.pointerType !== 'mouse';
+    input.x = e.clientX; input.y = e.clientY;
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+    tryStrike();
+  };
+  const onMove = e => { if (e.pointerType === 'mouse' || input.down) { input.x = e.clientX; input.y = e.clientY; } };
+  const onUp = e => {
+    if (e.button === 2) { input.feed = false; feedBtn.classList.remove('basili'); return; }
+    input.down = false; if (W) { arcOff(); W.needRestrike = false; }
+  };
+  const onKey = e => {
+    if (e.code === 'Space') { e.preventDefault(); input.feed = e.type === 'keydown'; feedBtn.classList.toggle('basili', input.feed); }
+    if (e.code === 'KeyM' && e.type === 'keydown' && !e.repeat) toggleMask();
+  };
+  const noMenu = e => e.preventDefault();
+  cv.addEventListener('pointerdown', onDown); window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp); window.addEventListener('pointercancel', onUp);
+  window.addEventListener('keydown', onKey); window.addEventListener('keyup', onKey);
+  cv.addEventListener('contextmenu', noMenu);
+  const feedDown = e => { e.preventDefault(); input.feed = true; feedBtn.classList.add('basili'); };
+  const feedUp = e => { e.preventDefault(); input.feed = false; feedBtn.classList.remove('basili'); };
+  feedBtn.addEventListener('pointerdown', feedDown); feedBtn.addEventListener('pointerup', feedUp);
+  feedBtn.addEventListener('pointerleave', feedUp); feedBtn.addEventListener('pointercancel', feedUp);
+  maskBtn.addEventListener('click', toggleMask);
+  function cleanupInput() {
+    cv.removeEventListener('pointerdown', onDown); window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);
+    window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKey);
+    cv.removeEventListener('contextmenu', noMenu);
+  }
+
+  function toggleMask() {
+    if (W?.arcOn) return; // never lift the mask while the arc burns
+    maskDown = !maskDown; sfx.click(); updateMask();
+    if (G.phase === 'kaynak' && maskDown) hint('Yeşil <b>BAŞLA</b> noktasından basılı tutup sürükle. Ark uzarsa <b>BESLE</b>.');
+  }
+  function updateMask() {
+    maskBtn.classList.toggle('indi', maskDown);
+    maskBtn.firstChild.textContent = maskDown ? 'MASKE ✓' : 'MASKE';
+    maskFilter.classList.toggle('acik', maskDown && !!W?.arcOn);
+    maskFilter.style.opacity = maskDown ? (W?.arcOn ? 1 : 0.35) : 0;
+  }
+
+  const arcSound = new ArcSound();
+  function tryStrike() {
+    if (G.phase !== 'kaynak' || !W || W.endReached || W.stuck > 0) return;
+    const wp = pointerWorld(); if (!wp) return;
+    const lo = W.lastS != null ? Math.max(0, W.lastS - 40) : 0;
+    const hi = W.lastS != null ? W.lastS + 40 : (W.started ? W.L : Math.min(W.L, 60));
+    let pr = project(wp, lo, hi) || project(wp);
+    if (!pr || pr.d > 22) { hint('Elektrodu <b>dikiş hattına</b> yaklaştırıp öyle ark yak.'); return; }
+    if (!maskDown) bulent();
+    W.arcOn = true; W.arc = 1.0; W.s = pr.s; W.lastS = pr.s; W.started = true; W.v = (V_MIN + V_MAX) / 2;
+    arcSound.start(); updateMask();
+    for (let i = 0; i < 14; i++) emitSpark(pr.q, 1.2);
+    hint(null);
+  }
+  function arcOff() {
+    if (!W?.arcOn) return;
+    W.arcOn = false; arcSound.stop(); updateMask();
+  }
+
+  function bulent() {
+    G.isg++; P.isgHit = true; addDefect('isg');
+    flash.classList.remove('vur'); void flash.offsetWidth; flash.classList.add('vur');
+    sfx.bulent();
+    const lines = ['Bir şey olmaz ya, iki saniyelik iş!', 'Maske mi? Ben gözümü kısarım!', 'Usta işi bu, maskeye gerek yok!'];
+    const b = h('div', { class: 'bulent', html: BULENT_SVG },
+      h('div', { class: 'balon' }, lines[Math.floor(Math.random() * lines.length)], h('small', {}, 'İSG ihlali! Maskesiz ark gözü yakar. Bu parçanın puanı yarıya düştü.')));
+    document.body.append(b);
+    setTimeout(() => b.remove(), 2600);
+    maskDown = true; updateMask();
+  }
+
+  // ------------------------------------------------------------ welding simulation (per frame)
+  const tmpC = new THREE.Color();
+  function weldStep(dt) {
+    const d = P.def.elektrot;
+    // stuck electrode
+    if (W.stuck > 0) {
+      W.stuck -= dt;
+      if (W.stuck <= 0 && input.down) { W.arcOn = true; W.arc = 1.0; arcSound.start(); updateMask(); }
+    }
+    const wp = pointerWorld();
+    let pr = null;
+    if (wp && W.started) pr = project(wp, Math.max(0, W.s - 30), Math.min(W.L, W.s + 30)) ;
+    // holder follows the pointer, snapped to the seam height
+    const target = pr ? pr.q.clone().addScaledVector(pr.out, pr.lat * S) : (wp || W.wpts[0]);
+    if (W.arcOn && pr) {
+      // electrode consumption + feeding
+      W.arc += (BURN - (input.feed ? FEED : 0)) * dt + (Math.random() - 0.5) * 0.08 * dt * 60 * 0.05;
+      const ds = Math.max(-40, Math.min(40, pr.s - W.s));
+      const vInst = Math.abs(ds) / Math.max(dt, 1e-3);
+      W.v += (vInst - W.v) * (1 - Math.exp(-dt * 7));
+      W.lat = pr.lat;
+      P.electrodeMM = Math.max(45, P.electrodeMM - dt * 6);
+      setElectrodeLength(P.electrodeMM, d);
+      if (W.arc < ARC_STICK) { // stuck
+        W.arcOn = false; W.stuck = 0.9; arcSound.stop(); updateMask(); sfx.yapisma(); addDefect('yapisma');
+        bigText('YAPIŞTI!', 'kotu', 'Ark çok kısaldı. Elektrodu kopar, beslemeyi azalt.', 900);
+        markCells(W.s - 6, W.s + 6, 'yapisma', 0.6);
+      } else if (W.arc >= ARC_FULL) { // arc goes out
+        W.arcOn = false; arcSound.stop(); updateMask(); W.needRestrike = true;
+        bigText('ARK SÖNDÜ', 'kotu', 'Ark çok uzadı. BESLE ile elektrodu yaklaştır, tekrar bas.', 1100);
+        addDefect('uzunArk');
+      } else {
+        deposit(W.s, pr.s, dt);
+        W.s = pr.s; W.lastS = pr.s;
+        if (W.s >= W.L - CELL * 0.6) { W.endReached = true; arcOff(); finishSeam(); return; }
+      }
+    } else if (!W.arcOn) {
+      W.v += (0 - W.v) * (1 - Math.exp(-dt * 6));
+    }
+    // ----- holder pose
+    const sinfo = pr ? pr : (W.started ? null : project(target));
+    const out = sinfo ? sinfo.out : new THREE.Vector3(0, 0, 1);
+    let tan = sinfo ? sinfo.tan : new THREE.Vector3(1, 0, 0);
+    const wa = THREE.MathUtils.degToRad(P.chosenAngle || 90);
+    const up = new THREE.Vector3(0, 1, 0);
+    const axis = up.clone().multiplyScalar(Math.sin(wa)).addScaledVector(out, Math.cos(wa));
+    axis.addScaledVector(tan, Math.tan(THREE.MathUtils.degToRad(10))).normalize(); // 10° drag
+    const gap = (W.arcOn || W.stuck > 0 ? Math.max(0.2, W.arc) * d : 6) * S;
+    const tipPos = target.clone().addScaledVector(axis, gap + (W.sm.fillet ? 2 * S : 0));
+    holder.position.lerp(tipPos, W.arcOn ? 1 : 0.5);
+    holder.quaternion.setFromUnitVectors(up, axis);
+    tipGlow.material.color.set(W.arcOn ? 0xfff3c0 : 0x5a3a20);
+    // ----- arc FX
+    const arcP = target.clone(); arcP.y += 1.5 * S;
+    if (W.arcOn) {
+      const longArc = Math.max(0, (W.arc - ARC_OK[1]) / (ARC_FULL - ARC_OK[1]));
+      const ampHi = P.ampState === 'yuksek' ? 1 : 0;
+      arcGlow.visible = arcCore.visible = true;
+      arcGlow.position.copy(arcP); arcCore.position.copy(arcP);
+      const fl = 0.75 + Math.random() * 0.5;
+      arcGlow.scale.setScalar((0.26 + longArc * 0.22) * fl);
+      arcCore.scale.setScalar(0.05 * fl);
+      arcLight.position.copy(arcP).y += 0.08;
+      arcLight.intensity = (1.6 + Math.random() * 1.2) * (1 + longArc * 0.6);
+      const rate = 120 * (1 + longArc * 2.5 + ampHi * 1.5);
+      const nSp = Math.floor(rate * dt + Math.random());
+      for (let i = 0; i < nSp; i++) emitSpark(arcP, 0.8 + longArc + ampHi * 0.6);
+      if (Math.random() < dt * 9) emitSmoke(arcP);
+      // spatter that sticks to the plate
+      if (Math.random() < dt * (longArc * 18 + ampHi * 10)) addSpatter(target);
+      arcSound.update(1, longArc);
+    } else {
+      arcGlow.visible = arcCore.visible = false;
+      arcLight.intensity = 0;
+    }
+    // ----- gauges
+    setGauge(gSpeed, W.v / V_SCALE, W.arcOn ? `${Math.round(W.v)}` : '–', W.arcOn ? speedLabel(W.v) : '');
+    setGauge(gArc, (W.arcOn || W.stuck > 0 ? W.arc : 0) / ARC_FULL, W.arcOn ? `${(W.arc * d).toFixed(1).replace('.', ',')} mm` : '–', W.arcOn ? `hedef ≈ ${String(d).replace('.', ',')} mm` : '');
+    if (W.arcOn && W.arc > ARC_OK[1] + 0.25) hint('Ark uzuyor! <b>BESLE</b> (Boşluk / sağ tık) ile elektrodu yaklaştır.');
+    else if (W.arcOn && W.arc < ARC_OK[0] - 0.12) hint('Ark çok kısa! Beslemeyi bırak, yoksa <b>yapışır</b>.');
+    else if (W.arcOn && Math.abs(W.lat) > LAT_OK * 1.8) hint('Dikiş hattından kayıyorsun. <b>Çizgiyi</b> takip et.');
+    else if (W.arcOn) hint(null);
+    else if (W.needRestrike) hint('Ark söndü. Bıraktığın yerden <b>tekrar bas</b>.');
+  }
+
+  function speedLabel(v) { return v < V_MIN ? 'yavaş' : v > V_MAX ? 'hızlı' : 'iyi'; }
+  function setGauge(g, frac, val, sub) {
+    g.needle.style.left = (Math.max(0, Math.min(1, frac)) * 100) + '%';
+    g.val.textContent = sub ? `${val} · ${sub}` : val;
+  }
+
+  function cellQuality(v, arc, lat) {
+    const flags = {};
+    let fv = 1;
+    if (v < V_MIN) { fv = Math.max(0.35, 1 - (V_MIN - v) / 45); if (v < V_MIN - 6) flags.yavas = 1; }
+    else if (v > V_MAX) { fv = Math.max(0.3, 1 - (v - V_MAX) / 55); if (v > V_MAX + 8) flags.hizli = 1; }
+    let fa = 1;
+    if (arc > ARC_OK[1]) { fa = Math.max(0.4, 1 - (arc - ARC_OK[1]) / (ARC_FULL - ARC_OK[1]) * 0.6); if (arc > ARC_OK[1] + 0.15) flags.uzunArk = 1; }
+    else if (arc < ARC_OK[0]) { fa = Math.max(0.6, 1 - (ARC_OK[0] - arc) * 1.1); }
+    const al = Math.abs(lat);
+    let fl = 1;
+    if (al > LAT_OK) { fl = Math.max(0.25, 1 - (al - LAT_OK) / (LAT_MAX - LAT_OK) * 0.75); if (al > LAT_OK * 1.8) flags.sapma = 1; }
+    let fc = P.ampState === 'ok' ? 1 : 0.78;
+    let fw = P.angleOk ? 1 : 0.85;
+    return { q: 100 * fv * fa * fl * fc * fw, flags };
+  }
+
+  function markCells(s0, s1, flag, mult) {
+    const a = Math.max(0, Math.floor(Math.min(s0, s1) / CELL)), b = Math.min(W.n - 1, Math.floor(Math.max(s0, s1) / CELL));
+    for (let i = a; i <= b; i++) { W.cellFlags[i][flag] = 1; if (W.cells[i] >= 0) W.cells[i] *= mult; }
+  }
+
+  function deposit(s0, s1, dt) {
+    if (Math.abs(W.lat) > LAT_MAX) return; // arc off the joint: nothing fuses
+    const { q, flags } = cellQuality(W.v, W.arc, W.lat);
+    const a = Math.floor(Math.min(s0, s1) / CELL), b = Math.floor(Math.max(s0, s1) / CELL);
+    for (let i = Math.max(0, a); i <= Math.min(W.n - 1, b); i++) {
+      if (W.cells[i] >= 0) continue;
+      W.cells[i] = q;
+      Object.assign(W.cellFlags[i], flags);
+      addBeadBlob((i + 0.5) * CELL, flags);
+    }
+  }
+
+  function addBeadBlob(s, flags) {
+    const d = P.def.elektrot;
+    const { p, out, tan } = pointAt(s);
+    // bead size: width ~2.5× electrode; slow → wide/flat, fast → narrow/crowned
+    let w = d * 2.6, hgt = d * 0.9;
+    if (flags.yavas) { w *= 1.4; hgt *= 1.15; }
+    if (flags.hizli) { w *= 0.62; hgt *= 1.1; }
+    if (P.ampState === 'dusuk') { w *= 0.8; hgt *= 1.25; }
+    if (P.ampState === 'yuksek') { w *= 1.15; hgt *= 0.75; }
+    const c = p.clone();
+    const latShift = Math.max(-LAT_MAX, Math.min(LAT_MAX, W.lat)) * 0.6;
+    if (W.sm.fillet) {
+      const angleShift = P.angleOk ? 0 : (P.chosenAngle === 90 ? -0.25 : 0.25);
+      c.addScaledVector(out, (w * (0.28 + angleShift) + latShift) * S); c.y += (w * (0.22 - angleShift * 0.6)) * S;
+    } else {
+      c.addScaledVector(out, latShift * S); c.y += hgt * 0.15 * S;
+    }
+    c.x += (Math.random() - 0.5) * 0.3 * S; c.z += (Math.random() - 0.5) * 0.3 * S;
+    const m4 = new THREE.Matrix4();
+    const qq = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), tan);
+    if (W.sm.fillet) qq.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), P.angleOk ? Math.PI / 4 : 0));
+    m4.compose(c, qq, new THREE.Vector3(CELL * 1.35, hgt, w / 2));
+    // transform into part-local space (bead mesh lives inside the part group)
+    const inv = new THREE.Matrix4().copy(P.grp.matrixWorld).invert();
+    m4.premultiply(inv);
+    const idx = P.beadMesh.count++;
+    if (idx >= 900) { P.beadMesh.count = 900; return; }
+    P.beadMesh.setMatrixAt(idx, m4);
+    P.beadMesh.setColorAt(idx, tmpC.setRGB(1, 0.78, 0.35));
+    P.beadMesh.instanceMatrix.needsUpdate = true; P.beadMesh.instanceColor.needsUpdate = true;
+    P.beadHot.push({ idx, age: 0 });
+    // porosity on long arc
+    if (flags.uzunArk && Math.random() < 0.35 && P.pores.count < 200) {
+      const pp = c.clone(); pp.y += hgt * 0.55 * S; pp.addScaledVector(tan, (Math.random() - 0.5) * 2 * S);
+      const pm = new THREE.Matrix4().compose(pp, new THREE.Quaternion(), new THREE.Vector3(0.7, 0.35, 0.7)).premultiply(inv);
+      P.pores.setMatrixAt(P.pores.count++, pm); P.pores.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  function addSpatter(near) {
+    if (P.spatter.count >= 400) return;
+    const p = near.clone();
+    const a = Math.random() * Math.PI * 2, r = (6 + Math.random() * 30) * S;
+    p.x += Math.cos(a) * r; p.z += Math.sin(a) * r;
+    const inv = new THREE.Matrix4().copy(P.grp.matrixWorld).invert();
+    const s = 0.5 + Math.random() * 0.8;
+    const m = new THREE.Matrix4().compose(p, new THREE.Quaternion(), new THREE.Vector3(s, s * 0.6, s)).premultiply(inv);
+    P.spatter.setMatrixAt(P.spatter.count++, m); P.spatter.instanceMatrix.needsUpdate = true;
+  }
+
+  function finishSeam() {
+    // evaluate
+    let sum = 0, gaps = 0; const counts = {};
+    for (let i = 0; i < W.n; i++) {
+      if (W.cells[i] < 0) { gaps++; continue; }
+      sum += W.cells[i];
+      for (const f in W.cellFlags[i]) counts[f] = (counts[f] || 0) + 1;
+    }
+    const gapFrac = gaps / W.n;
+    if (gapFrac > 0.02) counts.bosluk = gaps;
+    const q = sum / W.n;
+    P.seamResults.push({ q, gapFrac, counts });
+    for (const f in counts) if (counts[f] >= Math.max(2, W.n * 0.12) || f === 'bosluk') addDefect(f);
+    clearMarkers();
+    W.sm.guide.visible = false;
+    holder.visible = false;
+    hint(null);
+    P.seamIdx++;
+    if (P.seamIdx < P.seams.length) {
+      bigText('DİKİŞ TAMAM', 'sari', 'Parça çevriliyor…', 900);
+      setTimeout(() => { if (G.phase !== 'bitti') beginSeam(); }, 700);
+      G.phase = 'bekle';
+    } else {
+      G.phase = 'curuf'; P.slagT = 0;
+    }
+  }
+
+  // ------------------------------------------------------------ break test + scoring
+  function runTest() {
+    G.phase = 'test'; P.testT = 0;
+    const qs = P.seamResults.map(r => r.q);
+    const minQ = Math.min(...qs);
+    const avg = qs.reduce((a, b) => a + b, 0) / qs.length;
+    const maxGap = Math.max(...P.seamResults.map(r => r.gapFrac));
+    P.avg = avg;
+    P.pass = minQ >= TEST_PASS && maxGap < 0.08;
+    bigText('KIRILMA TESTİ', 'sari', '', 800);
+    // ram
+    const ram = part(new THREE.BoxGeometry(0.5, 0.35, 0.5), 0x2f343d, { t: 0.01 });
+    const rod2 = part(new THREE.CylinderGeometry(0.06, 0.06, 3, 10), 0xb8bec8, { t: 0.008 });
+    rod2.position.y = 1.65; ram.add(rod2);
+    ram.position.set(0, 2.2, -0.15);
+    scene.add(ram); P.ram = ram;
+  }
+
+  function testStep(dt) {
+    P.testT += dt;
+    const t = P.testT;
+    const ram = P.ram;
+    const topY = (P.def.tip === 't' ? 60 + P.def.kalinlik : P.def.tip === 'boru' ? P.def.yukseklik + P.def.kalinlik : P.def.kalinlik * 2) * S;
+    if (t < 0.7) ram.position.y = THREE.MathUtils.lerp(2.2, topY + 0.18, easeIn(t / 0.7));
+    if (t >= 0.7 && !P.hit) {
+      P.hit = true; camShake = 0.35; sfx.vurus();
+      if (P.pass) { sfx.saglam(); bigText('SAĞLAM!', 'iyi', `Dikiş kalitesi %${Math.round(P.avg)}`, 1200); }
+      else { sfx.kirilma(); bigText('KOPTU!', 'kotu', `Dikiş kalitesi %${Math.round(P.avg)}`, 1200); }
+    }
+    if (t >= 0.7 && !P.pass) {
+      // slow-motion separation of member B
+      const k = Math.min(1, (t - 0.7) / 1.4);
+      const e = 1 - Math.pow(1 - k, 3);
+      P.B.position.set(0.25 * e, 0.12 * e, -0.5 * e);
+      P.B.rotation.set(-0.9 * e, 0.3 * e, 0.4 * e);
+      ram.position.y = topY + 0.18 - 0.12 * e;
+    } else if (t >= 0.7) {
+      ram.position.y = topY + 0.18 + Math.sin((t - 0.7) * 30) * 0.004 * Math.max(0, 1 - (t - 0.7) * 2);
+    }
+    if (t > 1.0) ram.position.y += (t - 1.0) * 0.4 * (P.pass ? 1 : 0);
+    if (t >= 2.3) {
+      scene.remove(ram); disposeTree(ram); P.ram = null;
+      scorePart();
+      G.phase = 'cikis'; P.exitT = 0;
+    }
+  }
+
+  function scorePart() {
+    const mult = P.def.zorluk;
+    let seamPts = P.seamResults.reduce((a, r) => a + r.q * 10, 0) * mult;
+    let total;
+    if (P.pass) {
+      total = (seamPts + 300 * mult) * G.combo;
+      if (P.avg >= 75) { G.combo = Math.min(3, G.combo + 0.5); G.maxCombo = Math.max(G.maxCombo, G.combo); }
+    } else {
+      total = seamPts * 0.3;
+      G.combo = 1; G.broken++;
+    }
+    if (P.isgHit) total *= 0.5;
+    total = Math.round(total);
+    addScore(total);
+    G.parts++;
+    G.qualities.push(P.avg);
+    // report
+    const lines = [];
+    const agg = {};
+    P.seamResults.forEach(r => { for (const f in r.counts) agg[f] = (agg[f] || 0) + r.counts[f]; });
+    if (P.ampState !== 'ok') lines.push(KUSURLAR[P.ampState === 'dusuk' ? 'dusukAkim' : 'yuksekAkim'].ad);
+    if (!P.angleOk) lines.push(KUSURLAR.aci.ad);
+    Object.entries(agg).sort((a, b) => b[1] - a[1]).slice(0, 3).forEach(([f]) => KUSURLAR[f] && lines.push(KUSURLAR[f].ad));
+    if (P.isgHit) lines.push(KUSURLAR.isg.ad);
+    reportEl.innerHTML = '';
+    reportEl.append(h('div', { class: 'hud-kutu' },
+      h('h4', {}, P.def.ad),
+      h('div', { class: 'kalite', style: { color: P.pass ? 'var(--ok)' : 'var(--bad)' } }, `%${Math.round(P.avg)} ${P.pass ? '✓' : '✗'}`),
+      h('div', { class: 'kusur' }, h('b', {}, `+${fmt(total)} puan`), G.combo > 1 && P.pass ? ` · kombo ×${G.combo}` : ''),
+      lines.length ? lines.map(l => h('div', { class: 'kusur' }, '• ' + l)) : h('div', { class: 'kusur' }, '• Temiz dikiş, kusur yok!')));
+    setTimeout(() => { if (reportEl.firstChild) reportEl.innerHTML = ''; }, 3800);
+  }
+
+  function addScore(n) {
+    G.score += n;
+    scoreEl.textContent = fmt(G.score);
+    comboEl.textContent = G.combo > 1 ? `KOMBO ×${G.combo}` : '';
+  }
+  function addDefect(f) { G.defects[f] = (G.defects[f] || 0) + 1; }
+
+  // ------------------------------------------------------------ intro overlay
+  function showIntro() {
+    const card = h('div', { class: 'ayar-kart' }, h('div', { class: 'kart' },
+      h('div', { class: 'alt-baslik' }, 'Metal Teknolojisi · Örtülü elektrot ark kaynağı'),
+      h('h2', {}, '⚡ Kaynak Atölyesi'),
+      h('p', {}, `${config.sure} saniyede olabildiğince çok parçayı sağlam kaynat. Her parça kırılma testine girer.`),
+      h('ol', { class: 'ders-listesi' },
+        h('li', { html: '<b>Ayar:</b> Parçaya göre akımı ve elektrot açısını seç.' }),
+        h('li', { html: '<b>Maske:</b> Ark yakmadan önce <b>MASKE</b>yi indir (M). Yoksa Bülent gelir, puan yarıya iner.' }),
+        h('li', { html: '<b>Kaynak:</b> Yeşil noktadan basılı tut, çizgi boyunca <b>sabit hızla</b> sürükle.' }),
+        h('li', { html: '<b>Ark boyu:</b> Elektrot eridikçe ark uzar. <b>BESLE</b> (Boşluk / sağ tık / sarı tuş) ile yaklaştır, ama yapıştırma!' }),
+      ),
+      h('div', { class: 'not', style: { marginBottom: '12px' } }, 'Oyunda süreler hızlandırılmıştır; akım aralıkları ve açılar gerçek atölye değerleridir.'),
+      h('button', { class: 'btn tam', onclick: () => { card.remove(); sfx.click(); startPart(); } }, 'Başla!')));
+    document.body.append(card);
+    return card;
+  }
+  const introCard = showIntro();
+
+  // ------------------------------------------------------------ main update
+  let lastTick = 99;
+  function update(dt) {
+    const timed = ['giris', 'ayar', 'donus', 'kaynak', 'bekle', 'curuf'].includes(G.phase);
+    if (timed) {
+      G.time -= dt; G.elapsed += dt;
+      const sec = Math.ceil(Math.max(0, G.time));
+      timeEl.textContent = sec;
+      timeEl.classList.toggle('az', G.time <= 10);
+      if (G.time <= 10 && sec !== lastTick) { lastTick = sec; sfx.tik(); }
+      if (G.time <= 0) return endGame();
+    }
+
+    if (P) {
+      if (G.phase === 'giris') {
+        P.enterT += dt;
+        const k = Math.min(1, P.enterT / 0.6);
+        P.grp.position.x = -4 * (1 - easeOut(k));
+        if (k >= 1) openSetup();
+      } else if (G.phase === 'donus') {
+        const dy = P.targetYaw - P.grp.rotation.y;
+        P.grp.rotation.y += Math.sign(dy) * Math.min(Math.abs(dy), dt * 4.5);
+        if (Math.abs(dy) < 1e-3) { P.grp.rotation.y = P.targetYaw; armSeam(); }
+      } else if (G.phase === 'kaynak' && W) {
+        weldStep(dt);
+      } else if (G.phase === 'curuf') {
+        P.slagT += dt;
+        if (P.slagT > 0.15 && !P.slagDone) {
+          P.slagDone = true; sfx.fis();
+          bigText('CÜRUF TEMİZLENDİ', 'sari', '', 700);
+        }
+        if (P.slagT > 0.9) runTest();
+      } else if (G.phase === 'test') {
+        testStep(dt);
+      } else if (G.phase === 'cikis') {
+        P.exitT += dt;
+        const k = Math.min(1, P.exitT / 0.6);
+        P.grp.position.x = 4.5 * easeIn(k);
+        if (k >= 1) {
+          scene.remove(P.grp); disposeTree(P.grp);
+          P = null; W = null;
+          startPart();
+        }
+      }
+      if (P) cool(dt);
+    }
+
+    // sparks
+    for (let i = 0; i < NS; i++) {
+      if (sparkLife[i] <= 0) continue;
+      sparkLife[i] -= dt;
+      sparkVel[i * 3 + 1] -= 9.8 * dt * 0.6;
+      sparkPos[i * 3] += sparkVel[i * 3] * dt; sparkPos[i * 3 + 1] += sparkVel[i * 3 + 1] * dt; sparkPos[i * 3 + 2] += sparkVel[i * 3 + 2] * dt;
+      if (sparkPos[i * 3 + 1] < 0.002) { sparkPos[i * 3 + 1] = 0.002; sparkVel[i * 3 + 1] *= -0.3; sparkVel[i * 3] *= 0.5; sparkVel[i * 3 + 2] *= 0.5; }
+      if (sparkLife[i] <= 0) sparkPos[i * 3 + 1] = -99;
+    }
+    sparkGeo.attributes.position.needsUpdate = true;
+    for (const k of smokes) {
+      if (k.life <= 0) continue;
+      k.life -= dt;
+      k.s.position.y += dt * 0.25; k.s.position.x += dt * 0.05;
+      k.s.scale.setScalar(0.08 + (1.6 - k.life) * 0.25);
+      k.s.material.opacity = Math.max(0, k.life / 1.6) * 0.28;
+      if (k.life <= 0) k.s.visible = false;
+    }
+
+    // camera: gentle follow of the arc + shake
+    const follow = W && G.phase === 'kaynak' ? holder.position : null;
+    const tp = camBase.pos.clone(), tl = camBase.look.clone();
+    if (follow) { tp.x += follow.x * 0.35; tl.x += follow.x * 0.5; tl.z += (follow.z - 0.1) * 0.3; }
+    if (G.phase === 'test') { tp.add(new THREE.Vector3(0.6, 0.1, 0.5)); }
+    const k = 1 - Math.pow(0.02, dt);
+    camCur.pos.lerp(tp, k); camCur.look.lerp(tl, k);
+    camera.position.copy(camCur.pos);
+    if (camShake > 0) { camShake -= dt; camera.position.x += (Math.random() - 0.5) * camShake * 0.08; camera.position.y += (Math.random() - 0.5) * camShake * 0.08; }
+    camera.lookAt(camCur.look);
+
+    if (centerTimer > 0) { centerTimer -= dt; if (centerTimer <= 0) centerEl.innerHTML = ''; }
+    if (!(G.phase === 'kaynak' && W?.arcOn)) { arcGlow.visible = arcCore.visible = false; arcLight.intensity = 0; }
+    machine.update(dt, !!W?.arcOn);
+  }
+
+  function cool(dt) {
+    if (!P.beadHot.length) return;
+    const slag = G.phase === 'curuf' && P.slagT > 0.15 || G.phase === 'test' || G.phase === 'cikis';
+    let any = false;
+    for (let i = P.beadHot.length - 1; i >= 0; i--) {
+      const b = P.beadHot[i];
+      b.age += dt;
+      const k = Math.min(1, b.age / 2.2);
+      if (slag) { tmpC.setRGB(0.6, 0.63, 0.68); P.beadHot.splice(i, 1); }
+      else tmpC.setRGB(1 - 0.72 * k, 0.78 - 0.55 * k, 0.35 - 0.12 * k); // orange → dark slag
+      P.beadMesh.setColorAt(b.idx, tmpC); any = true;
+      if (!slag && k >= 1) b.age = 2.2; // keep in list until slag removal
+    }
+    if (any) P.beadMesh.instanceColor.needsUpdate = true;
+  }
+
+  let ended = false;
+  function endGame() {
+    if (ended) return; ended = true;
+    G.phase = 'bitti';
+    if (W) arcOff();
+    setupEl?.remove();
+    hint(null);
+    bigText('SÜRE DOLDU!', 'sari', '', 1500);
+    sfx.bitis();
+    const avg = G.qualities.length ? G.qualities.reduce((a, b) => a + b, 0) / G.qualities.length : 0;
+    const stats = { parca: G.parts, kopan: G.broken, isgIhlal: G.isg, ortKalite: Math.round(avg), maxKombo: G.maxCombo, ayarYanlis: G.setupWrong };
+    const dersler = Object.entries(G.defects).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([f]) => KUSURLAR[f]?.ders).filter(Boolean);
+    if (!dersler.length) dersler.push('Temiz iş! Ark boyunu sabit, hızını düzenli tuttun. Gerçek atölyede de sır bu.');
+    setTimeout(() => {
+      cleanupInput();
+      onFinish({
+        gameId: config.id, score: G.score, stats,
+        ozet: [['Parça', G.parts], ['Ort. kalite', '%' + Math.round(avg)], ['Kopan', G.broken], ['İSG ihlali', G.isg], ['En iyi kombo', '×' + G.maxCombo], ['Ayar hatası', G.setupWrong]],
+        dersler,
+      });
+    }, 1600);
+  }
+
+  function resize(w, hgt) {
+    camera.aspect = w / hgt;
+    const portrait = w < hgt;
+    camera.fov = portrait ? 55 : 42;
+    // keep the whole work piece (≈2.7 units wide incl. markers) in frame on narrow screens
+    const hHalf = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
+    const dist = Math.max(2.75, 1.4 / Math.tan(hHalf));
+    camBase.pos.set(0, dist * 0.72, dist * 0.69);
+    camera.updateProjectionMatrix();
+  }
+
+  function dispose() {
+    cleanupInput();
+    arcSound.stop();
+    hud.remove(); maskFilter.remove(); flash.remove(); setupEl?.remove(); introCard?.remove();
+    document.querySelectorAll('.bulent').forEach(b => b.remove());
+    disposeTree(scene);
+  }
+
+  // test hook (only with ?debug in the URL): screen positions of the active seam
+  if (location.search.includes('debug')) {
+    window.__kaynak = {
+      G, phase: () => G.phase,
+      seamScreen() {
+        if (!W) return null;
+        const r = renderer.domElement.getBoundingClientRect();
+        return W.wpts.map(p => { const v = p.clone().project(camera); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; });
+      },
+      arc: () => W ? W.arc : null,
+    };
+  }
+
+  return { scene, camera, update, resize, dispose };
+}
+
+// ------------------------------------------------------------------ helpers
+function easeOut(k) { return 1 - Math.pow(1 - k, 3); }
+function easeIn(k) { return k * k * k; }
+
+function polyLength(pts) { let L = 0; for (let i = 1; i < pts.length; i++) L += pts[i].distanceTo(pts[i - 1]); return L; }
+function samplePoly(pts, outs, f) {
+  const total = polyLength(pts);
+  let target = f * total, i = 0;
+  while (i < pts.length - 2 && target > pts[i + 1].distanceTo(pts[i])) { target -= pts[i + 1].distanceTo(pts[i]); i++; }
+  const seg = pts[i + 1].distanceTo(pts[i]);
+  const t = Math.min(1, target / Math.max(1e-6, seg));
+  return {
+    p: pts[i].clone().lerp(pts[i + 1], t),
+    tan: new THREE.Vector3().subVectors(pts[i + 1], pts[i]).normalize(),
+    out: outs[i].clone().lerp(outs[i + 1], t).normalize(),
+  };
+}
+
+function disposeTree(root) {
+  root.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.map?.dispose?.(); m.dispose(); });
+  });
+}
+
+// ------------------------------------------------------------------ environment
+function buildBooth(scene) {
+  // floor
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), toon(0x55575c));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = -0.92; floor.receiveShadow = true; scene.add(floor);
+  // welding table: thick steel top with slots + legs
+  const top = part(new THREE.BoxGeometry(4.2, 0.12, 2.4), 0x4a4f57, { t: 0.012 });
+  top.position.set(0, -0.06, -0.1); top.receiveShadow = true; scene.add(top);
+  const slotMat = toon(0x2b2e34);
+  for (let i = -3; i <= 3; i++) {
+    const sl = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.005, 2.2), slotMat);
+    sl.position.set(i * 0.55 + (i === 0 ? 0.28 : 0), 0.001, -0.1); if (Math.abs(i * 0.55) < 1.1) continue; scene.add(sl);
+  }
+  for (const [x, z] of [[-1.9, 0.95], [1.9, 0.95], [-1.9, -1.15], [1.9, -1.15]]) {
+    const leg = part(new THREE.BoxGeometry(0.12, 0.85, 0.12), 0x3a3e45, { t: 0.01 });
+    leg.position.set(x, -0.55, z); scene.add(leg);
+  }
+  // back wall + welding curtains
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(14, 6), toon(0x6b7480));
+  wall.position.set(0, 2, -2.6); scene.add(wall);
+  const panelMat = toon(0x5e6773);
+  for (let i = -3; i <= 3; i++) {
+    const p = new THREE.Mesh(new THREE.BoxGeometry(0.06, 6, 0.04), panelMat);
+    p.position.set(i * 1.8, 2, -2.57); scene.add(p);
+  }
+  const curtainMat = new THREE.MeshToonMaterial({ color: 0xd2401f, transparent: true, opacity: 0.82, side: THREE.DoubleSide });
+  for (const x of [-3.4, 3.4]) {
+    const c = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 3, 12, 1), curtainMat);
+    const pa = c.geometry.attributes.position;
+    for (let i = 0; i < pa.count; i++) pa.setZ(i, Math.sin(pa.getX(i) * 9) * 0.06);
+    c.geometry.computeVertexNormals();
+    c.position.set(x, 0.7, -1.2); c.rotation.y = x < 0 ? 1.2 : -1.2; scene.add(c);
+    const bar = part(new THREE.CylinderGeometry(0.02, 0.02, 2.6, 6), 0x9aa0a8, { t: 0.006 });
+    bar.rotation.z = Math.PI / 2; bar.position.set(x, 2.2, -1.2); bar.rotation.y = x < 0 ? 1.2 : -1.2; scene.add(bar);
+  }
+  // tool board with chipping hammer + wire brush + clamps
+  const board = part(new THREE.BoxGeometry(2.2, 1.1, 0.04), 0x8a6a45, { t: 0.01 });
+  board.position.set(-0.4, 1.35, -2.5); scene.add(board);
+  const hammer = new THREE.Group();
+  const hh = part(new THREE.CylinderGeometry(0.025, 0.025, 0.5, 8), 0xc28a3a, { t: 0.006 }); hammer.add(hh);
+  const hd = part(new THREE.BoxGeometry(0.22, 0.05, 0.05), 0x30343b, { t: 0.006 }); hd.position.y = 0.25; hammer.add(hd);
+  hammer.position.set(-1.1, 1.3, -2.44); hammer.rotation.z = 0.2; scene.add(hammer);
+  const brush = part(new THREE.BoxGeometry(0.08, 0.36, 0.05), 0x6b4a2a, { t: 0.006 });
+  brush.position.set(-0.7, 1.3, -2.44); scene.add(brush);
+  for (let i = 0; i < 3; i++) {
+    const cl = part(new THREE.TorusGeometry(0.1, 0.02, 6, 12, Math.PI * 1.3), 0x2e6fd1, { t: 0.005 });
+    cl.position.set(-0.1 + i * 0.3, 1.45, -2.44); scene.add(cl);
+  }
+  // fume extraction arm
+  const hood = part(new THREE.ConeGeometry(0.35, 0.3, 16, 1, true), 0xf2c230, { t: 0.01 });
+  hood.material.side = THREE.DoubleSide;
+  hood.position.set(-1.4, 1.9, -0.6); hood.rotation.z = 0.4; scene.add(hood);
+  const arm = part(new THREE.CylinderGeometry(0.08, 0.08, 1.6, 10), 0xd9d9d9, { t: 0.008 });
+  arm.position.set(-2.0, 2.5, -1.2); arm.rotation.set(0.6, 0, 0.8); scene.add(arm);
+  // electrode box + ground clamp on table
+  const ebox = part(new THREE.BoxGeometry(0.55, 0.08, 0.16), 0x1f6fbf, { t: 0.008 });
+  ebox.position.set(-1.55, 0.04, 0.55); ebox.rotation.y = 0.15; scene.add(ebox);
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.13), new THREE.MeshBasicMaterial({ map: textTexture('RUTİL ELEKTROT', { w: 512, h: 128, bg: '#ffffff', fg: '#1f6fbf', size: 60, stroke: null }) }));
+  label.rotation.x = -Math.PI / 2; label.position.set(-1.55, 0.082, 0.55); label.rotation.z = -0.15; scene.add(label);
+  const clamp = part(new THREE.BoxGeometry(0.16, 0.07, 0.1), 0xc23b22, { t: 0.008 });
+  clamp.position.set(1.85, 0.03, 0.75); scene.add(clamp);
+  const gcable = part(new THREE.CylinderGeometry(0.02, 0.02, 1.2, 6), 0x15161a, { t: 0.004 });
+  gcable.rotation.z = Math.PI / 2; gcable.position.set(2.45, 0.02, 0.75); scene.add(gcable);
+  // chipping hammer & gloves on table (props)
+  const glove = part(new THREE.BoxGeometry(0.22, 0.05, 0.14), 0xb88a4a, { t: 0.008 });
+  glove.position.set(1.55, 0.025, -0.75); glove.rotation.y = 0.5; scene.add(glove);
+  // overhead lamp
+  const lamp = part(new THREE.CylinderGeometry(0.05, 0.4, 0.2, 16, 1, true), 0x30343b, { t: 0.008 });
+  lamp.material.side = THREE.DoubleSide; lamp.position.set(0.6, 3.2, -0.6); scene.add(lamp);
+}
+
+function buildMachine(scene) {
+  const g = new THREE.Group();
+  const body = part(new THREE.BoxGeometry(0.62, 0.42, 0.34), 0xe0461f, { t: 0.01 });
+  g.add(body);
+  const handle = part(new THREE.TorusGeometry(0.12, 0.02, 6, 12, Math.PI), 0x22252b, { t: 0.005 });
+  handle.position.y = 0.21; g.add(handle);
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.17), new THREE.MeshBasicMaterial({ map: tex }));
+  screen.position.set(-0.06, 0.04, 0.172); g.add(screen);
+  const knob = part(new THREE.CylinderGeometry(0.045, 0.045, 0.04, 14), 0x22252b, { t: 0.005 });
+  knob.rotation.x = Math.PI / 2; knob.position.set(0.21, 0.04, 0.18); g.add(knob);
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 6), new THREE.MeshBasicMaterial({ color: 0x33ff66 }));
+  led.position.set(0.21, -0.12, 0.172); g.add(led);
+  g.position.set(1.55, 0.21, -0.75); g.rotation.y = -0.35;
+  scene.add(g);
+  let amps = null, blink = 0;
+  function draw(on) {
+    const c = cv.getContext('2d');
+    c.fillStyle = '#0d1a10'; c.fillRect(0, 0, 256, 128);
+    c.fillStyle = on ? '#7dffa0' : '#3fdc6a';
+    c.font = '900 76px "Segoe UI", monospace'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(amps == null ? '---' : `${amps}A`, 128, 64);
+    tex.needsUpdate = true;
+  }
+  draw(false);
+  return {
+    setAmps(a) { amps = a; draw(false); knob.rotation.z = -a / 60; },
+    update(dt, on) { blink += dt; led.material.color.set(on && Math.sin(blink * 30) > 0 ? 0xffee55 : 0x33ff66); },
+  };
+}

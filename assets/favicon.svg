@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <g transform="translate(32 32)">
+    <g fill="#ffb423" stroke="#0c0b14" stroke-width="3" stroke-linejoin="round">
+      <path d="M-5-30h10l2 7 6 3 7-3 7 7-3 7 3 6 7 2v10l-7 2-3 6 3 7-7 7-7-3-6 3-2 7h-10l-2-7-6-3-7 3-7-7 3-7-3-6-7-2v-10l7-2 3-6-3-7 7-7 7 3 6-3z"/>
+    </g>
+    <circle r="13" fill="#14121f" stroke="#0c0b14" stroke-width="3"/>
+    <text y="7" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="900" font-size="20" fill="#ffb423">Ş</text>
+  </g>
+</svg>

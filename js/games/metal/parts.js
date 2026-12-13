@@ -1,0 +1,85 @@
+// Welding parts (data only). Add a new part = add an entry here.
+//
+// Technical values — sources (checked 2026-12-13):
+//  * Current ranges for rutile (E6013-type) stick electrodes, Lincoln Electric data sheet:
+//      Ø2.5 mm: 50–90 A · Ø3.25 mm: 80–130 A · Ø4.0 mm: 120–170 A
+//    Ranges differ between brands/types — the game always says "check the electrode box".
+//  * Work angle: fillet welds (T, lap, pipe-to-plate) 45°, i.e. the electrode bisects the joint;
+//    flat butt weld 90° (ESAB, "stick electrode angle control").
+//  * Travel (drag) angle 5–15° (ESAB). Arc length ≈ electrode core diameter (ESAB, The Fabricator).
+//  * Defect causes (Miller, The Fabricator, Lincoln): long arc → spatter, porosity, undercut;
+//    too fast → narrow/crowned bead, low penetration, undercut; too slow → excess metal, cold lap/overlap;
+//    current too high → spatter, undercut, burn-through; too low → poor penetration, sticking.
+
+export const ELEKTROT = {
+  2.5: { aralik: [50, 90], secenekler: [40, 70, 120] },
+  3.25: { aralik: [80, 130], secenekler: [60, 105, 160] },
+  4.0: { aralik: [120, 170], secenekler: [90, 145, 200] },
+};
+
+export const ACI_SECENEKLERI = [45, 90];
+
+// tip: 'alin' (butt) | 't' (T-joint fillet) | 'bindirme' (lap fillet) | 'boru' (pipe-to-plate fillet)
+export const PARCALAR = [
+  {
+    id: 'kanal-saci', ad: 'Havalandırma Kanalı Sacı', tip: 'alin', birlesim: 'Alın birleştirme',
+    kalinlik: 3, elektrot: 2.5, aci: 90, boy: 180, zorluk: 1,
+    aciklama: 'İnce sac, ağız açmadan küt alın. Elektrot dik durur.',
+  },
+  {
+    id: 'raf-konsolu', ad: 'Raf Konsolu', tip: 't', birlesim: 'T birleştirme (iki taraf)',
+    kalinlik: 6, elektrot: 3.25, aci: 45, boy: 140, zorluk: 1.3, ikiTaraf: true,
+    aciklama: 'Dikme plakaya iki taraftan köşe dikişi. Elektrot köşeyi ikiye böler.',
+  },
+  {
+    id: 'lama-ek', ad: 'Lama Ek Yeri', tip: 'bindirme', birlesim: 'Bindirme birleştirme',
+    kalinlik: 5, elektrot: 3.25, aci: 45, boy: 160, zorluk: 1.15,
+    aciklama: 'Üst lamanın kenarı alt lamaya köşe dikişiyle bağlanır.',
+  },
+  {
+    id: 'boru-flansi', ad: 'Boru Flanşı', tip: 'boru', birlesim: 'Boru-plaka köşe dikişi',
+    kalinlik: 6, elektrot: 3.25, aci: 45, yaricap: 42, yukseklik: 70, zorluk: 1.5,
+    aciklama: 'Boru plakaya çepeçevre kaynatılır: önce ön yarım, sonra parça döner.',
+  },
+  {
+    id: 'ceki-kolu', ad: 'Römork Çeki Kolu', tip: 't', birlesim: 'T birleştirme (kalın)',
+    kalinlik: 8, elektrot: 4.0, aci: 45, boy: 170, zorluk: 1.6, ikiTaraf: true,
+    aciklama: 'Kalın parça, kalın elektrot, daha yüksek akım. Yük taşıyacak: test acımasız.',
+  },
+  {
+    id: 'korkuluk', ad: 'Korkuluk Dikmesi', tip: 'boru', birlesim: 'Boru-plaka köşe dikişi',
+    kalinlik: 4, elektrot: 2.5, aci: 45, yaricap: 26, yukseklik: 110, zorluk: 1.35,
+    aciklama: 'İnce cidarlı boru: akımı fazla açarsan delersin.',
+  },
+];
+
+// First part is always the easy butt joint; then a shuffled cycle without immediate repeats.
+export function partSequence(n = 30) {
+  const out = [PARCALAR[0]];
+  let bag = [];
+  while (out.length < n) {
+    if (!bag.length) bag = shuffle(PARCALAR.slice());
+    const p = bag.pop();
+    if (p.id !== out[out.length - 1].id) out.push(p);
+  }
+  return out;
+}
+
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+// Explanations shown after each part / at the end (verified wording, kept short).
+export const KUSURLAR = {
+  hizli: { ad: 'Çok hızlı', ders: '<b>Çok hızlı ilerleme</b> dar ve tepeli dikiş yapar, nüfuziyet azalır, yanma oluğu riski artar.' },
+  yavas: { ad: 'Çok yavaş', ders: '<b>Çok yavaş ilerleme</b> fazla metal yığar, soğuk bindirme (birleşmeyen taşma) oluşur.' },
+  uzunArk: { ad: 'Ark çok uzun', ders: '<b>Uzun ark</b> sıçrama, gözenek ve yanma oluğu yapar. Ark boyu ≈ elektrot çekirdek çapı olmalı.' },
+  yapisma: { ad: 'Elektrot yapıştı', ders: '<b>Çok kısa ark</b> elektrodu parçaya yapıştırır. Elektrot eridikçe besleyip boyu sabit tut.' },
+  sapma: { ad: 'Hattan kaydı', ders: '<b>Dikiş hattından kayınca</b> bir kenar yeterince erimez, birleşme zayıflar.' },
+  bosluk: { ad: 'Dikişte boşluk', ders: '<b>Kesintili dikiş</b> en zayıf noktadır: kırılma testinde ilk orası açılır.' },
+  dusukAkim: { ad: 'Akım düşük', ders: '<b>Düşük akım</b> yetersiz nüfuziyet yapar, elektrot yapışmaya eğilimli olur.' },
+  yuksekAkim: { ad: 'Akım yüksek', ders: '<b>Yüksek akım</b> sıçrama ve yanma oluğu yapar, ince parçayı deler, elektrot kızarır.' },
+  aci: { ad: 'Çalışma açısı yanlış', ders: '<b>Yanlış çalışma açısı</b> ergimeyi tek tarafa yığar. Köşe dikişinde 45°, düz alında 90°.' },
+  isg: { ad: 'Maskesiz ark', ders: '<b>Maskesiz ark</b> gözü yakar (ark gözü/kaynakçı gözü). Ark yakmadan önce maske her zaman iner.' },
+};
