@@ -23,7 +23,7 @@ export const SCHOOL_INFO = {
 export const DEPARTMENTS = [
   {
     id: 'metal', ad: 'Metal Teknolojisi', dal: 'Kaynakçılık', kisa: 'Metal', renk: '#ff8a3d', ikon: '🔥',
-    bina: { x: 11, z: -13, rot: -Math.PI / 2 },
+    bina: { x: 14.5, z: -21.5, rot: -Math.PI / 2, w: 11.5, d: 8.4 },
     tanitim: 'Kaynakçılık dalında örtülü elektrot ark kaynağı, oksigaz (oksi-asetilen) kaynağı/kesimi, gazaltı kaynağı, parça hazırlama ve kaynak dikişi muayenesi öğretilir.',
     ekipman: 'Kaynak makineleri, oksigaz tüp ve üfleç takımları, otomatik kararan kaynak maskeleri, tesviye ve muayene tezgâhları.',
     kariyer: 'Kaynakçı, Metal İmalat ve Montaj Teknisyeni, Bakım-Onarım Kaynak Ustası.',
@@ -39,7 +39,7 @@ export const DEPARTMENTS = [
   },
   {
     id: 'tesisat', ad: 'Tesisat Teknolojisi ve İklimlendirme', dal: 'Soğutma ve İklimlendirme', kisa: 'Tesisat', renk: '#4fd18b', ikon: '❄️',
-    bina: { x: -3, z: -17, rot: 0 },
+    bina: { x: -5.5, z: -26.5, rot: 0, w: 13.5, d: 8.4 },
     tanitim: 'Soğutma ve İklimlendirme dalında split klima montaj ve bakımı, soğutucu akışkan kaçak testi, vakum ve gaz şarjı, kombi ve temel tesisat sistemleri uygulamalı öğretilir.',
     ekipman: 'Klima iç/dış ünite test standları, vakum pompası, manifold saatleri, dijital gaz terazisi ve kombi eğitim panoları.',
     kariyer: 'İklimlendirme ve Soğutma Teknisyeni, Klima Yetkili Servis Ustası, Mekanik Bakım Teknisyeni.',
@@ -55,7 +55,7 @@ export const DEPARTMENTS = [
   },
   {
     id: 'motor', ad: 'Otomotiv Teknolojisi', dal: 'Otomotiv Elektromekanik (Oto Tamir)', kisa: 'Otomotiv', renk: '#e04848', ikon: '🔧',
-    bina: { x: -18, z: -6, rot: Math.PI / 2 },
+    bina: { x: -30, z: -13.0, rot: Math.PI / 2, w: 10.0, d: 8.4, birlesik: 'guney' },
     tanitim: 'Otomotiv Elektromekanik dalında motor mekaniği, OBD-II arıza tespiti, elektrik devreleri ve multimetre ölçümü, ateşleme, soğutma ve fren bakım-onarımı öğretilir.',
     ekipman: '2 sütunlu araç lifti, OBD-II arıza tespit cihazı, dijital multimetre, tork anahtarı, buji/sentil ve motor bakım takımları.',
     kariyer: 'Otomotiv Elektromekanik Teknisyeni, Yetkili Servis Arıza Tespit Uzmanı, Oto Bakım Ustası.',
@@ -71,7 +71,7 @@ export const DEPARTMENTS = [
   },
   {
     id: 'plastik', ad: 'Plastik Teknolojisi', dal: 'Plastik Teknolojisi', kisa: 'Plastik', renk: '#3fb6e8', ikon: '🧪',
-    bina: { x: -18, z: -19, rot: Math.PI },
+    bina: { x: -30, z: -23.0, rot: Math.PI, w: 8.4, d: 10.0, birlesik: 'kuzey' },
     tanitim: 'Plastik Teknolojisi alanında termoplastik hammadde seçimi (PP, ABS, HDPE, POM, PC), enjeksiyon makinesi proses ayarı, kalıp bakımı, kusur giderme ve kumpasla kalite kontrolü öğretilir.',
     ekipman: 'Plastik enjeksiyon makinesi, PLC kontrol paneli, çelik enjeksiyon kalıpları, hammadde hunisi ve dijital kumpas.',
     kariyer: 'Plastik Enjeksiyon Operatörü, Kalıp ve Proses Teknisyeni, Polimer Kalite Kontrol Elemanı.',
