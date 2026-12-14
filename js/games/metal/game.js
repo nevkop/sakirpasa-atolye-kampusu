@@ -1,7 +1,9 @@
 // Metal · Kaynak Atölyesi — single-player, 180 s time attack, stick (örtülü elektrot) welding.
 import * as THREE from 'three';
 import { toon, part, textTexture, glowTexture, grainTexture, INK } from '../../core/toon.js';
+import { getPBR, getEnv, roundedBoxGeo, pipeGeo } from '../../core/pbr.js';
 import { h, fmt, BULENT_SVG } from '../../core/ui.js';
+import { OKSIGAZ_CSS, openOksigazMiniGame } from './oksigaz.js';
 import { sfx, ArcSound } from '../../core/audio.js';
 import { PARCALAR, ELEKTROT, ACI_SECENEKLERI, KUSURLAR, partSequence } from './parts.js';
 import { AKIM_TABLOSU_HTML } from './rehber.js';
@@ -17,11 +19,13 @@ const BURN = 0.35, FEED = 1.4; // × d per second
 const LAT_OK = 4, LAT_MAX = 14; // mm sideways tolerance
 const TEST_PASS = 60;           // seam quality needed to survive the break test
 
-export function createGame({ renderer, env, profile, config, onExit, onFinish }) {
+export function createGame({ renderer, env, profile, config, mode = 'egitim', onExit, onFinish }) {
+  const isPractice = mode === 'egitim';
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x1b1d24);
-  scene.fog = new THREE.Fog(0x1b1d24, 9, 22);
-  if (env) { scene.environment = env; scene.environmentIntensity = 0.55; }
+  scene.background = new THREE.Color(0x14171e);
+  scene.fog = new THREE.FogExp2(0x14171e, 0.055);
+  scene.environment = getEnv(renderer, 'workshop');
+  scene.environmentIntensity = 0.85;
   const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 60);
   const camBase = { pos: new THREE.Vector3(0, 1.95, 1.95), look: new THREE.Vector3(0, 0.02, 0.1) };
   const camCur = { pos: camBase.pos.clone(), look: camBase.look.clone() };
@@ -34,17 +38,28 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   camera.position.copy(camBase.pos); camera.lookAt(camBase.look);
 
   // ------------------------------------------------------------ lights
-  const hemi = new THREE.HemisphereLight(0xffe2c4, 0x2a2f3a, 0.8);
+  const hemi = new THREE.HemisphereLight(0xf0f6ff, 0x454d58, 1.15);
   scene.add(hemi);
-  const LIGHT = { hemi: 0.8, key: 1.7, env: 0.55 };
-  let lensK = 1; // 1 = normal, ~0.06 = auto-darkening lens with the arc burning
-  const key = new THREE.DirectionalLight(0xfff1dc, 1.7);
-  key.position.set(-2.5, 6, 3.5); key.castShadow = true;
-  key.shadow.mapSize.set(1024, 1024);
-  Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.5, far: 15 });
-  key.shadow.bias = -0.0005;
+  const LIGHT = { hemi: 1.15, key: 2.5, env: 1.05 };
+  scene.environmentIntensity = 1.05;
+  let lensK = 1; // 1 = normal, ~0.16 = auto-darkening lens with the arc burning
+  const key = new THREE.DirectionalLight(0xfff6e8, 2.5);
+  key.position.set(-1.8, 5.8, 3.6); key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  Object.assign(key.shadow.camera, { left: -4.2, right: 4.2, top: 4.2, bottom: -4.2, near: 0.5, far: 16 });
+  key.shadow.bias = -0.00045;
+  key.shadow.normalBias = 0.015;
   scene.add(key);
-  const arcLight = new THREE.PointLight(0xb9d4ff, 0, 2.5, 2);
+  const rim = new THREE.DirectionalLight(0xbad6ff, 1.1);
+  rim.position.set(3.5, 3.2, -1.8);
+  scene.add(rim);
+  const frontFill = new THREE.DirectionalLight(0xeef4ff, 0.75);
+  frontFill.position.set(0.5, 2.4, 4.5);
+  scene.add(frontFill);
+  const boothLamp = new THREE.PointLight(0xffefd6, 3.8, 13, 1.1);
+  boothLamp.position.set(0.2, 2.0, -1.5);
+  scene.add(boothLamp);
+  const arcLight = new THREE.PointLight(0xaad4ff, 0, 5.5, 1.7);
   scene.add(arcLight);
 
   buildBooth(scene);
@@ -126,13 +141,24 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
 
   // ------------------------------------------------------------ HUD
   const hud = h('div', { class: 'hud' });
-  const timeEl = h('div', { class: 'hud-kutu sure' }, config.sure);
+  const timeEl = h('div', { class: 'hud-kutu sure' }, isPractice ? '∞' : config.sure);
   const scoreEl = h('div', { class: 'p' }, '0');
-  const comboEl = h('div', { class: 'kombo' }, '');
+  const comboEl = h('div', { class: 'kombo' }, isPractice ? 'ÖĞRENME' : '');
   const partEl = h('div', { class: 'hud-kutu parca-ad' }, '');
-  const exitBtn = h('button', { class: 'cikis', onclick: () => { cleanupInput(); onExit(); } }, '✕ Çık');
+  const oxyStyle = document.createElement('style'); oxyStyle.id = 'oksigaz-css'; oxyStyle.textContent = OKSIGAZ_CSS; document.head.append(oxyStyle);
+  let oxyModal = null;
+  const oxyBtn = h('button', { class: 'cikis', style: { position: 'static', marginTop: '0', background: 'rgba(255,138,61,.22)', borderColor: '#ff8a3d', color: '#ffd4b0' }, onclick: () => {
+    if (oxyModal) return;
+    sfx.click();
+    oxyModal = openOksigazMiniGame({
+      onAward: (pts) => { addScore(pts); G.parts++; if (isPractice) finishPracticeBtn.style.display = ''; },
+      onClose: () => { oxyModal = null; },
+    });
+  } }, '🔥 Oksigaz');
+  const finishPracticeBtn = h('button', { class: 'cikis', style: { display: 'none', position: 'static', marginTop: '0', background: 'rgba(63,216,134,.22)', borderColor: '#3fd886', color: '#a8f8cc' }, onclick: () => endGame() }, '✓ Bitir');
+  const exitBtn = h('button', { class: 'cikis', style: { position: 'static', marginTop: '0' }, onclick: () => { cleanupInput(); onExit(); } }, '✕ Çık');
   hud.append(h('div', { class: 'ust' },
-    h('div', {}, timeEl, exitBtn),
+    h('div', {}, timeEl, h('div', { style: { display: 'flex', gap: '5px', marginTop: '5px', flexWrap: 'wrap' } }, exitBtn, oxyBtn, finishPracticeBtn)),
     partEl,
     h('div', { class: 'hud-kutu puan-k' }, scoreEl, comboEl)));
   const gauge = (title) => {
@@ -192,8 +218,12 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   // ------------------------------------------------------------ part building
   function buildPart(def) {
     const grp = new THREE.Group();
-    const steel = new THREE.MeshStandardMaterial({ color: 0x9aa1aa, map: grainTexture('celik', 1), metalness: 0.55, roughness: 0.5 });
-    const steel2 = new THREE.MeshStandardMaterial({ color: 0x8c939d, map: grainTexture('celik', 1), metalness: 0.55, roughness: 0.55 });
+    const bs = getPBR('brushedSteel', 1.6, 1.6);
+    const hs = getPBR('hotSteel', 1.4, 1.4);
+    // High-contrast bright machined/brushed steel workpieces so they POP unmistakably against the dark welding table!
+    const steel = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, map: bs.map, bumpMap: bs.bumpMap, bumpScale: 0.005, roughnessMap: bs.roughnessMap, metalness: 0.42, roughness: 0.34 });
+    const steel2 = new THREE.MeshStandardMaterial({ color: 0xc5ceda, map: hs.map, bumpMap: hs.bumpMap, bumpScale: 0.006, roughnessMap: hs.roughnessMap, metalness: 0.46, roughness: 0.38 });
+    const jigRed = new THREE.MeshStandardMaterial({ color: 0xd93829, metalness: 0.25, roughness: 0.4 });
     const t = def.kalinlik;
     const A = new THREE.Group(), B = new THREE.Group();
     grp.add(A, B);
@@ -203,9 +233,9 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       m.position.set(x * S, y * S, z * S); parent.add(m); return m;
     };
     const L = P0len(def);
-    const line = (z, y, out) => {
+    const line = (z, y, out, len = L) => {
       const pts = [], outs = [];
-      for (let x = -L / 2; x <= L / 2 + 0.01; x += 10) { pts.push(new THREE.Vector3(x * S, y * S, z * S)); outs.push(out.clone()); }
+      for (let x = -len / 2; x <= len / 2 + 0.01; x += 10) { pts.push(new THREE.Vector3(x * S, y * S, z * S)); outs.push(out.clone()); }
       return { pts, outs };
     };
     if (def.tip === 'alin') {
@@ -225,6 +255,67 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       box(L + 30, t, 90, steel, 0, t / 2, 25, A);
       box(L + 30, t, 90, steel2, 0, t * 1.5, -25, B);
       seams.push({ ...line(20, t, new THREE.Vector3(0, 0, 1)), yaw: 0, fillet: true });
+    } else if (def.tip === 'kose') {
+      // L-Corner joint held by a bright red magnetic 90° welding square!
+      box(L + 26, t, 76, steel, 0, t / 2, 34, A);
+      box(L + 26, 68, t, steel2, 0, t + 34, -4, B);
+      // Red magnetic 90° arrow jig behind the corner
+      const mag = part(new THREE.BoxGeometry(16 * S, 42 * S, 42 * S), 0, { mat: jigRed });
+      mag.position.set((-L / 2 - 2) * S, (t + 22) * S, 20 * S); A.add(mag);
+      seams.push({ ...line(t / 2 - 4, t, new THREE.Vector3(0, 0, 1)), yaw: 0, fillet: true });
+    } else if (def.tip === 'profil') {
+      // Hollow Square RHS Tube welded onto a heavy mounting baseplate with 4 bolt holes
+      const Wp = def.genislik || 65, H = def.yukseklik || 95, wallT = Math.max(4, t);
+      const baseSz = Wp + 86;
+      box(baseSz, t, baseSz, steel, 0, t / 2, 0, A);
+      // 4 decorative dark mounting bolt holes on base corners
+      const holeMat = new THREE.MeshStandardMaterial({ color: 0x1e2228, roughness: 0.9 });
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        const hl = new THREE.Mesh(new THREE.CylinderGeometry(5 * S, 5 * S, (t + 0.5) * S, 14), holeMat);
+        hl.position.set(sx * (baseSz / 2 - 16) * S, (t / 2) * S, sz * (baseSz / 2 - 16) * S); A.add(hl);
+      }
+      // Hollow square tube (4 side walls)
+      box(Wp, H, wallT, steel2, 0, t + H / 2, Wp / 2 - wallT / 2, B);
+      box(Wp, H, wallT, steel2, 0, t + H / 2, -Wp / 2 + wallT / 2, B);
+      box(wallT, H, Wp - wallT * 2, steel2, -Wp / 2 + wallT / 2, t + H / 2, 0, B);
+      box(wallT, H, Wp - wallT * 2, steel2, Wp / 2 - wallT / 2, t + H / 2, 0, B);
+      // Two front/back fillet seams (front face, then rotate 180° for rear face)
+      seams.push({ ...line(Wp / 2, t, new THREE.Vector3(0, 0, 1), Wp), yaw: 0, fillet: true });
+      const s2 = line(-Wp / 2, t, new THREE.Vector3(0, 0, -1), Wp);
+      s2.pts.reverse(); s2.outs.reverse();
+      seams.push({ ...s2, yaw: Math.PI, fillet: true });
+    } else if (def.tip === 'mentese') {
+      // Heavy steel horizontal cylindrical hinge/tow boss welded onto a thick steel bracket
+      const r = def.yaricap || 24;
+      box(L + 36, t, 105, steel, 0, t / 2, 10, A);
+      const sleeve = part(new THREE.CylinderGeometry(r * S, r * S, (L + 10) * S, 28), 0, { mat: steel2 });
+      sleeve.rotation.z = Math.PI / 2;
+      sleeve.position.set(0, (t + r) * S, -r * 0.55 * S); B.add(sleeve);
+      // Dark inner bore visible on both ends of the hinge sleeve
+      const bore = new THREE.Mesh(new THREE.CylinderGeometry((r * 0.54) * S, (r * 0.54) * S, (L + 11) * S, 20), new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.7 }));
+      bore.rotation.z = Math.PI / 2; bore.position.copy(sleeve.position); B.add(bore);
+      seams.push({ ...line(r * 0.25, t, new THREE.Vector3(0, 0, 1)), yaw: 0, fillet: true });
+    } else if (def.tip === 'boru-ek') {
+      // Two horizontal steel pipes resting in V-blocks, butt-welded along top/front crest
+      const r = def.yaricap || 32, lenEach = (L * 0.55) + 25;
+      const pA = part(new THREE.CylinderGeometry(r * S, r * S, lenEach * S, 32), 0, { mat: steel });
+      pA.rotation.z = Math.PI / 2; pA.position.set((-lenEach / 2 - 1) * S, (r + 12) * S, 0); A.add(pA);
+      const pB = part(new THREE.CylinderGeometry(r * S, r * S, lenEach * S, 32), 0, { mat: steel2 });
+      pB.rotation.z = Math.PI / 2; pB.position.set((lenEach / 2 + 1) * S, (r + 12) * S, 0); B.add(pB);
+      // V-block stands supporting pipes on table
+      for (const sx of [-1, 1]) {
+        const vb = part(new THREE.BoxGeometry(22 * S, 18 * S, (r * 2.1) * S), 0, { mat: jigRed });
+        vb.position.set(sx * (lenEach * 0.6) * S, 9 * S, 0); A.add(vb);
+      }
+      // Seam arcs across front-top 140° of the pipe joint (left-to-right along z/y curve rotated around X)
+      const pts = [], outs = [];
+      for (let i = 0; i <= 20; i++) {
+        const a = -0.35 + (i / 20) * (Math.PI * 0.72); // front-low to top-back
+        const ny = Math.sin(a), nz = Math.cos(a);
+        pts.push(new THREE.Vector3(0, (r + 12 + ny * r) * S, (nz * r) * S));
+        outs.push(new THREE.Vector3(0, ny, nz).normalize());
+      }
+      seams.push({ pts, outs, yaw: -Math.PI / 2, fillet: false, curved: true });
     } else if (def.tip === 'boru') {
       const r = def.yaricap, H = def.yukseklik;
       const size = r * 2 + 90;
@@ -234,16 +325,12 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       pipe.position.y = (t + H / 2) * S; B.add(pipe);
       const rim = new THREE.Mesh(new THREE.RingGeometry((r - 3) * S, r * S, 32), toon(0x5d636c));
       rim.rotation.x = -Math.PI / 2; rim.position.y = (t + H) * S + 0.0005; B.add(rim);
-      // two half-circles: front half (angles 180°→0° through +z), then rotate part 180°
       for (let half = 0; half < 2; half++) {
         const pts = [], outs = [];
         const a0 = half === 0 ? Math.PI : 0, a1 = half === 0 ? 0 : -Math.PI;
         for (let i = 0; i <= 24; i++) {
           const a = a0 + (a1 - a0) * i / 24;
-          const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a) * (half === 0 ? 1 : 1));
-          // front half: sin(a) ≥ 0 → z ≥ 0 (towards camera)
-          if (half === 0) dir.set(Math.cos(a), 0, Math.sin(a));
-          else dir.set(Math.cos(a), 0, Math.sin(a));
+          const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
           pts.push(new THREE.Vector3(dir.x * r * S, t * S, dir.z * r * S));
           outs.push(dir.clone());
         }
@@ -266,15 +353,15 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       }
       sm.guide = dashes; grp.add(dashes);
     }
-    // bead / spatter / pores (instanced)
-    const beadMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 12, 8), new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.5, roughness: 0.55 }), 900);
-    beadMesh.count = 0; beadMesh.castShadow = true; beadMesh.frustumCulled = false;
+    // bead / spatter / pores (instanced) — metallic iridescent weld seam beneath dark glassy slag!
+    const beadMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 14, 10), new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.92, roughness: 0.22 }), 900);
+    beadMesh.count = 0; beadMesh.castShadow = true; beadMesh.receiveShadow = true; beadMesh.frustumCulled = false;
     beadMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     beadMesh.setColorAt(0, new THREE.Color());
     grp.add(beadMesh);
     const heat = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 10, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }), 900);
     heat.count = 0; heat.frustumCulled = false; heat.setColorAt(0, new THREE.Color()); grp.add(heat);
-    const slagShell = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 10, 6), new THREE.MeshStandardMaterial({ color: 0x2c2520, metalness: 0.15, roughness: 0.28 }), 900);
+    const slagShell = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 10, 6), new THREE.MeshStandardMaterial({ color: 0x26201c, metalness: 0.25, roughness: 0.22 }), 900);
     slagShell.count = 0; slagShell.frustumCulled = false; slagShell.castShadow = true; grp.add(slagShell);
     const spatter = new THREE.InstancedMesh(new THREE.SphereGeometry(S, 6, 4), new THREE.MeshStandardMaterial({ color: 0x3a3c40, metalness: 0.6, roughness: 0.5 }), 400);
     spatter.count = 0; spatter.frustumCulled = false; grp.add(spatter);
@@ -665,8 +752,8 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       const fl = 0.75 + Math.random() * 0.5;
       arcGlow.scale.setScalar((maskDown ? 0.42 : 0.26) * (1 + longArc * 0.8) * fl);
       arcCore.scale.setScalar((maskDown ? 0.08 : 0.05) * fl);
-      arcLight.position.copy(arcP).y += 0.08;
-      arcLight.intensity = (2.2 + Math.random() * 1.4) * (1 + longArc * 0.6);
+      arcLight.position.copy(arcP).y += 0.12;
+      arcLight.intensity = (4.2 + Math.random() * 2.6) * (1 + longArc * 0.65);
       const rate = 120 * (1 + longArc * 2.5 + ampHi * 1.5);
       const nSp = Math.floor(rate * dt + Math.random());
       for (let i = 0; i < nSp; i++) emitSpark(arcP, 0.8 + longArc + ampHi * 0.6);
@@ -867,6 +954,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
     total = Math.round(total);
     addScore(total);
     G.parts++;
+    if (isPractice) finishPracticeBtn.style.display = '';
     G.qualities.push(P.avg);
     // report
     const lines = [];
@@ -895,9 +983,11 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   // ------------------------------------------------------------ intro overlay
   function showIntro() {
     const card = h('div', { class: 'ayar-kart' }, h('div', { class: 'kart' },
-      h('div', { class: 'alt-baslik' }, 'Metal Teknolojisi · Örtülü elektrot ark kaynağı'),
+      h('div', { class: 'alt-baslik' }, `Metal Teknolojisi · ${isPractice ? 'Öğrenme Modu (Süresiz)' : `Usta Yarışması (${config.sure} sn)`}`),
       h('h2', {}, '⚡ Kaynak Atölyesi'),
-      h('p', {}, `${config.sure} saniyede olabildiğince çok parçayı sağlam kaynat. Her parça kırılma testine girer.`),
+      h('p', {}, isPractice
+        ? 'Süre baskısı olmadan akımı ayarla, maskeni indir, dikiş çek, cürufu temizle ve hidrolik kırılma testinde kaynağını sına!'
+        : `${config.sure} saniyede olabildiğince çok parçayı sağlam kaynat. Her parça hidrolik kırılma testine girer.`),
       h('ol', { class: 'ders-listesi' },
         h('li', { html: '<b>Ayar:</b> Parçaya göre akımı ve elektrot açısını seç.' }),
         h('li', { html: '<b>Maske:</b> Ark yakmadan önce <b>MASKE</b>yi indir (M). Yoksa Bülent gelir, puan yarıya iner.' }),
@@ -911,7 +1001,9 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
       ),
       h('details', { class: 'ipucu-tablo' }, h('summary', {}, '📘 Akımı nasıl bulurum?'), h('div', { html: 'Parça kartındaki elektrot çapını tabloda bul, seçeneklerden aralığın içindekini seç.' + AKIM_TABLOSU_HTML })),
       h('div', { class: 'not', style: { marginBottom: '12px' } }, 'Oyunda süreler hızlandırılmıştır; akım aralıkları ve açılar gerçek atölye değerleridir.'),
-      h('button', { class: 'btn tam', onclick: () => { card.remove(); sfx.click(); startPart(); } }, 'Başla!')));
+      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' } },
+        h('button', { class: 'btn tam', onclick: () => { card.remove(); sfx.click(); startPart(); } }, '⚡ Ark Kaynağı Başla'),
+        h('button', { class: 'btn ikincil tam', style: { borderColor: '#ff8a3d', color: '#ffd4b0' }, onclick: () => { card.remove(); sfx.click(); startPart(); oxyBtn.click(); } }, '🔥 Oksigaz Alev & Kesim'))));
     document.body.append(card);
     return card;
   }
@@ -922,12 +1014,15 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   function update(dt) {
     const timed = ['ayar', 'donus', 'kaynak', 'bekle', 'curuf'].includes(G.phase);
     if (timed) {
-      G.time -= dt; G.elapsed += dt;
-      const sec = Math.ceil(Math.max(0, G.time));
-      timeEl.textContent = sec;
-      timeEl.classList.toggle('az', G.time <= 10);
-      if (G.time <= 10 && sec !== lastTick) { lastTick = sec; sfx.tik(); }
-      if (G.time <= 0) return endGame();
+      G.elapsed += dt;
+      if (!isPractice) {
+        G.time -= dt;
+        const sec = Math.ceil(Math.max(0, G.time));
+        timeEl.textContent = sec;
+        timeEl.classList.toggle('az', G.time <= 10);
+        if (G.time <= 10 && sec !== lastTick) { lastTick = sec; sfx.tik(); }
+        if (G.time <= 0) return endGame();
+      }
     }
 
     if (P) {
@@ -1192,6 +1287,7 @@ export function createGame({ renderer, env, profile, config, onExit, onFinish })
   }
 
   function dispose() {
+    oxyModal?.close?.(); oxyStyle?.remove();
     cleanupInput();
     arcSound.stop();
     hud.remove(); maskFilter.remove(); maskFrame.remove(); flash.remove(); renderer.toneMappingExposure = 1; setupEl?.remove(); introCard?.remove();
@@ -1236,7 +1332,7 @@ function ampChoices([lo, hi]) {
   const high = r5(hi + 15 + Math.random() * 35);
   return shuffleArr([low, good, high]);
 }
-const CLEAN = new THREE.Color(0.16, 0.165, 0.18);
+const CLEAN = new THREE.Color(0.68, 0.72, 0.78);
 function P0len(def) { return def.boy ? def.boy + Math.round((Math.random() - 0.5) * 40 / 10) * 10 : 0; } // ±20 mm variety
 function dTxt(d) { return (d % 1 ? String(d) : d.toFixed(1)).replace(".", ","); }
 function easeOut(k) { return 1 - Math.pow(1 - k, 3); }
@@ -1263,100 +1359,146 @@ function disposeTree(root) {
   });
 }
 
-// ------------------------------------------------------------------ environment
+// ------------------------------------------------------------------ Photorealistic Industrial Welding Booth
 function buildBooth(scene) {
-  // floor
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshStandardMaterial({ color: 0x8a8a86, map: grainTexture('beton', 6), roughness: 0.92 }));
+  const conc = getPBR('concrete', 7, 7);
+  const hot = getPBR('hotSteel', 3.2, 2.0);
+  const corr = getPBR('corrugated', 5, 2);
+  const darkIron = new THREE.MeshStandardMaterial({ color: 0x282d35, metalness: 0.75, roughness: 0.42 });
+
+  // Industrial troweled concrete floor
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(32, 32),
+    new THREE.MeshStandardMaterial({ color: 0x7b7d7c, map: conc.map, bumpMap: conc.bumpMap, bumpScale: 0.02, roughnessMap: conc.roughnessMap, roughness: 0.88 })
+  );
   floor.rotation.x = -Math.PI / 2; floor.position.y = -0.92; floor.receiveShadow = true; scene.add(floor);
-  // welding table: thick steel top with slots + legs
-  const top = part(new THREE.BoxGeometry(4.2, 0.12, 2.4), 0, { mat: new THREE.MeshStandardMaterial({ color: 0x6a6f76, map: grainTexture('celik', 3), metalness: 0.6, roughness: 0.62 }) });
-  top.position.set(0, -0.06, -0.1); top.receiveShadow = true; scene.add(top);
-  const slotMat = toon(0x2b2e34);
+
+  // Heavy slotted cast-iron welding table — matte charcoal-slate so bright steel workpieces stand out cleanly!
+  const top = new THREE.Mesh(
+    roundedBoxGeo(4.3, 0.13, 2.46, 0.018),
+    new THREE.MeshStandardMaterial({ color: 0x3b424c, map: hot.map, bumpMap: hot.bumpMap, bumpScale: 0.014, roughnessMap: hot.roughnessMap, metalness: 0.28, roughness: 0.78 })
+  );
+  top.position.set(0, -0.065, -0.1); top.castShadow = true; top.receiveShadow = true; scene.add(top);
+
+  const slotMat = new THREE.MeshStandardMaterial({ color: 0x181a1f, roughness: 0.8, metalness: 0.4 });
   for (let i = -3; i <= 3; i++) {
-    const sl = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.005, 2.2), slotMat);
-    sl.position.set(i * 0.55 + (i === 0 ? 0.28 : 0), 0.001, -0.1); if (Math.abs(i * 0.55) < 1.1) continue; scene.add(sl);
+    if (Math.abs(i * 0.55) < 1.1) continue;
+    const sl = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.008, 2.2), slotMat);
+    sl.position.set(i * 0.55, 0.001, -0.1); scene.add(sl);
   }
-  for (const [x, z] of [[-1.9, 0.95], [1.9, 0.95], [-1.9, -1.15], [1.9, -1.15]]) {
-    const leg = part(new THREE.BoxGeometry(0.12, 0.85, 0.12), 0x3a3e45, { t: 0.01 });
-    leg.position.set(x, -0.55, z); scene.add(leg);
+  // Welded structural tubular legs + cross-bracing
+  for (const [x, z] of [[-1.95, 0.96], [1.95, 0.96], [-1.95, -1.16], [1.95, -1.16]]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.85, 0.11), darkIron);
+    leg.position.set(x, -0.52, z); leg.castShadow = true; scene.add(leg);
   }
-  // back wall + welding curtains
-  const wall = new THREE.Mesh(new THREE.PlaneGeometry(14, 6), toon(0x6b7480));
-  wall.position.set(0, 2, -2.6); scene.add(wall);
-  const panelMat = toon(0x5e6773);
+  const brace = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.06, 0.06), darkIron);
+  brace.position.set(0, -0.72, 0.96); scene.add(brace);
+
+  // Corrugated steel booth back wall + structural I-beam columns
+  const wall = new THREE.Mesh(
+    new THREE.PlaneGeometry(15, 6.5),
+    new THREE.MeshStandardMaterial({ color: 0x6d7785, map: corr.map, bumpMap: corr.bumpMap, bumpScale: 0.035, roughnessMap: corr.roughnessMap, metalness: 0.25, roughness: 0.65 })
+  );
+  wall.position.set(0, 2.1, -2.6); wall.receiveShadow = true; scene.add(wall);
   for (let i = -3; i <= 3; i++) {
-    const p = new THREE.Mesh(new THREE.BoxGeometry(0.06, 6, 0.04), panelMat);
-    p.position.set(i * 1.8, 2, -2.57); scene.add(p);
+    const p = new THREE.Mesh(new THREE.BoxGeometry(0.09, 6.5, 0.1), darkIron);
+    p.position.set(i * 1.9, 2.1, -2.55); p.castShadow = true; scene.add(p);
   }
-  const curtainMat = new THREE.MeshStandardMaterial({ color: 0xc23a1c, transparent: true, opacity: 0.8, side: THREE.DoubleSide, roughness: 0.35 });
+  // Safety yellow wall wainscot stripe
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(14, 0.14, 0.02), new THREE.MeshStandardMaterial({ color: 0xe3a51e, roughness: 0.45 }));
+  stripe.position.set(0, 0.65, -2.58); scene.add(stripe);
+
+  // Translucent red-amber PVC welding safety curtains with ripples & top steel rails
+  const curtainMat = new THREE.MeshPhysicalMaterial({ color: 0xc83818, transparent: true, opacity: 0.72, side: THREE.DoubleSide, roughness: 0.22, clearcoat: 0.6 });
   for (const x of [-3.4, 3.4]) {
-    const c = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 3, 12, 1), curtainMat);
+    const c = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 3.1, 16, 1), curtainMat);
     const pa = c.geometry.attributes.position;
-    for (let i = 0; i < pa.count; i++) pa.setZ(i, Math.sin(pa.getX(i) * 9) * 0.06);
+    for (let i = 0; i < pa.count; i++) pa.setZ(i, Math.sin(pa.getX(i) * 9.5) * 0.055);
     c.geometry.computeVertexNormals();
-    c.position.set(x, 0.7, -1.2); c.rotation.y = x < 0 ? 1.2 : -1.2; scene.add(c);
-    const bar = part(new THREE.CylinderGeometry(0.02, 0.02, 2.6, 6), 0x9aa0a8, { t: 0.006 });
-    bar.rotation.z = Math.PI / 2; bar.position.set(x, 2.2, -1.2); bar.rotation.y = x < 0 ? 1.2 : -1.2; scene.add(bar);
+    c.position.set(x, 0.72, -1.2); c.rotation.y = x < 0 ? 1.18 : -1.18; scene.add(c);
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.7, 10), new THREE.MeshStandardMaterial({ color: 0xadb4be, metalness: 0.85, roughness: 0.25 }));
+    bar.rotation.z = Math.PI / 2; bar.position.set(x, 2.28, -1.2); bar.rotation.y = x < 0 ? 1.18 : -1.18; scene.add(bar);
   }
-  // tool board with chipping hammer + wire brush + clamps
-  const board = part(new THREE.BoxGeometry(2.2, 1.1, 0.04), 0x8a6a45, { t: 0.01 });
-  board.position.set(-0.4, 1.35, -2.5); scene.add(board);
+
+  // Tool pegboard with chipping hammer, wire brush & F-clamps
+  const board = new THREE.Mesh(roundedBoxGeo(2.3, 1.15, 0.04, 0.01), new THREE.MeshStandardMaterial({ color: 0x353a42, metalness: 0.4, roughness: 0.55 }));
+  board.position.set(-0.4, 1.38, -2.5); board.receiveShadow = true; scene.add(board);
   const hammer = new THREE.Group();
-  const hh = part(new THREE.CylinderGeometry(0.025, 0.025, 0.5, 8), 0xc28a3a, { t: 0.006 }); hammer.add(hh);
-  const hd = part(new THREE.BoxGeometry(0.22, 0.05, 0.05), 0x30343b, { t: 0.006 }); hd.position.y = 0.25; hammer.add(hd);
-  hammer.position.set(-1.1, 1.3, -2.44); hammer.rotation.z = 0.2; scene.add(hammer);
-  const brush = part(new THREE.BoxGeometry(0.08, 0.36, 0.05), 0x6b4a2a, { t: 0.006 });
-  brush.position.set(-0.7, 1.3, -2.44); scene.add(brush);
+  hammer.add(new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.48, 12), new THREE.MeshStandardMaterial({ color: 0x9e6a32, roughness: 0.7 })));
+  const hd = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.048, 0.045), darkIron); hd.position.y = 0.24; hammer.add(hd);
+  hammer.position.set(-1.1, 1.32, -2.44); hammer.rotation.z = 0.18; scene.add(hammer);
+  const brush = new THREE.Mesh(roundedBoxGeo(0.075, 0.36, 0.045, 0.008), new THREE.MeshStandardMaterial({ color: 0x7a502c, roughness: 0.75 }));
+  brush.position.set(-0.7, 1.32, -2.44); scene.add(brush);
   for (let i = 0; i < 3; i++) {
-    const cl = part(new THREE.TorusGeometry(0.1, 0.02, 6, 12, Math.PI * 1.3), 0x2e6fd1, { t: 0.005 });
-    cl.position.set(-0.1 + i * 0.3, 1.45, -2.44); scene.add(cl);
+    const cl = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.018, 8, 16, Math.PI * 1.35), new THREE.MeshStandardMaterial({ color: 0x2668c8, metalness: 0.5, roughness: 0.35 }));
+    cl.position.set(-0.1 + i * 0.3, 1.46, -2.44); scene.add(cl);
   }
-  // fume extraction arm
-  const hood = part(new THREE.ConeGeometry(0.35, 0.3, 16, 1, true), 0xf2c230, { t: 0.01 });
-  hood.material.side = THREE.DoubleSide;
-  hood.position.set(-1.4, 1.9, -0.6); hood.rotation.z = 0.4; scene.add(hood);
-  const arm = part(new THREE.CylinderGeometry(0.08, 0.08, 1.6, 10), 0xd9d9d9, { t: 0.008 });
-  arm.position.set(-2.0, 2.5, -1.2); arm.rotation.set(0.6, 0, 0.8); scene.add(arm);
-  // electrode box + ground clamp on table
-  const ebox = part(new THREE.BoxGeometry(0.55, 0.08, 0.16), 0x1f6fbf, { t: 0.008 });
-  ebox.position.set(-1.55, 0.04, 0.55); ebox.rotation.y = 0.15; scene.add(ebox);
-  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.13), new THREE.MeshBasicMaterial({ map: textTexture('RUTİL ELEKTROT', { w: 512, h: 128, bg: '#ffffff', fg: '#1f6fbf', size: 60, stroke: null }) }));
-  label.rotation.x = -Math.PI / 2; label.position.set(-1.55, 0.082, 0.55); label.rotation.z = -0.15; scene.add(label);
-  const clamp = part(new THREE.BoxGeometry(0.16, 0.07, 0.1), 0xc23b22, { t: 0.008 });
-  clamp.position.set(1.85, 0.03, 0.75); scene.add(clamp);
-  const gcable = part(new THREE.CylinderGeometry(0.02, 0.02, 1.2, 6), 0x15161a, { t: 0.004 });
-  gcable.rotation.z = Math.PI / 2; gcable.position.set(2.45, 0.02, 0.75); scene.add(gcable);
-  // chipping hammer & gloves on table (props)
-  const glove = part(new THREE.BoxGeometry(0.22, 0.05, 0.14), 0xb88a4a, { t: 0.008 });
-  glove.position.set(1.55, 0.025, -0.75); glove.rotation.y = 0.5; scene.add(glove);
-  // overhead lamp
-  const lamp = part(new THREE.CylinderGeometry(0.05, 0.4, 0.2, 16, 1, true), 0x30343b, { t: 0.008 });
-  lamp.material.side = THREE.DoubleSide; lamp.position.set(0.6, 3.2, -0.6); scene.add(lamp);
+
+  // Articulated overhead fume extraction hood + curved flexible suction duct (TubeGeometry)
+  const hood = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.32, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0xe6ad20, metalness: 0.35, roughness: 0.35, side: THREE.DoubleSide }));
+  hood.position.set(-1.42, 1.88, -0.58); hood.rotation.z = 0.38; hood.castShadow = true; scene.add(hood);
+  const flexDuct = new THREE.Mesh(
+    pipeGeo([[-1.52, 2.02, -0.62], [-1.85, 2.55, -0.95], [-2.25, 2.85, -1.65], [-2.35, 2.95, -2.52]], 0.095, 26, 16),
+    new THREE.MeshStandardMaterial({ color: 0x2b2f36, map: corr.map, bumpMap: corr.bumpMap, bumpScale: 0.04, roughness: 0.65 })
+  );
+  flexDuct.castShadow = true; scene.add(flexDuct);
+
+  // Electrode box + heavy brass ground clamp + curved black rubber ground lead
+  const ebox = new THREE.Mesh(roundedBoxGeo(0.56, 0.085, 0.165, 0.01), new THREE.MeshStandardMaterial({ color: 0x1a5fa8, roughness: 0.42 }));
+  ebox.position.set(-1.55, 0.042, 0.55); ebox.rotation.y = 0.16; ebox.castShadow = true; scene.add(ebox);
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.13), new THREE.MeshBasicMaterial({ map: textTexture('E6013 · RUTİL', { w: 512, h: 128, bg: '#f8fafc', fg: '#164d8c', size: 58, stroke: null }) }));
+  label.rotation.x = -Math.PI / 2; label.position.set(-1.55, 0.086, 0.55); label.rotation.z = -0.16; scene.add(label);
+
+  const clamp = new THREE.Mesh(roundedBoxGeo(0.16, 0.068, 0.095, 0.01), new THREE.MeshStandardMaterial({ color: 0xc89a38, metalness: 0.85, roughness: 0.28 }));
+  clamp.position.set(1.88, 0.034, 0.72); clamp.castShadow = true; scene.add(clamp);
+  const gCable = new THREE.Mesh(
+    pipeGeo([[1.96, 0.032, 0.72], [2.25, 0.025, 0.65], [2.32, -0.25, 0.3], [1.78, 0.08, -0.58]], 0.018, 24, 10),
+    new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.72 })
+  );
+  scene.add(gCable);
+
+  // High-bay industrial LED lamp fixture overhead
+  const lampShade = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.42, 0.22, 22, 1, true), darkIron);
+  lampShade.material.side = THREE.DoubleSide; lampShade.position.set(0.35, 3.25, -0.55); scene.add(lampShade);
+  const lampDiff = new THREE.Mesh(new THREE.CircleGeometry(0.36, 20), new THREE.MeshBasicMaterial({ color: 0xfff7e6 }));
+  lampDiff.rotation.x = Math.PI / 2; lampDiff.position.set(0.35, 3.16, -0.55); scene.add(lampDiff);
 }
 
 function buildMachine(scene) {
   const g = new THREE.Group();
-  const body = part(new THREE.BoxGeometry(0.62, 0.42, 0.34), 0xe0461f, { t: 0.01 });
-  g.add(body);
-  const handle = part(new THREE.TorusGeometry(0.12, 0.02, 6, 12, Math.PI), 0x22252b, { t: 0.005 });
-  handle.position.y = 0.21; g.add(handle);
+  const body = new THREE.Mesh(
+    roundedBoxGeo(0.64, 0.44, 0.36, 0.025),
+    new THREE.MeshStandardMaterial({ color: 0xd9421c, metalness: 0.32, roughness: 0.34 })
+  );
+  body.castShadow = true; body.receiveShadow = true; g.add(body);
+  // Front recessed dark bezel panel
+  const bezel = new THREE.Mesh(roundedBoxGeo(0.56, 0.34, 0.02, 0.01), new THREE.MeshStandardMaterial({ color: 0x1c1f26, roughness: 0.45, metalness: 0.3 }));
+  bezel.position.set(0, 0, 0.175); g.add(bezel);
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.018, 8, 18, Math.PI), new THREE.MeshStandardMaterial({ color: 0x20232a, metalness: 0.6, roughness: 0.4 }));
+  handle.position.y = 0.22; g.add(handle);
+  // Dinse cable connectors on bottom front
+  for (const [cx, col] of [[-0.16, 0xc92c24], [0.02, 0x181b20]]) {
+    const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.03, 14), new THREE.MeshStandardMaterial({ color: col, roughness: 0.4 }));
+    sock.rotation.x = Math.PI / 2; sock.position.set(cx, -0.11, 0.185); g.add(sock);
+  }
   const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.17), new THREE.MeshBasicMaterial({ map: tex }));
-  screen.position.set(-0.06, 0.04, 0.172); g.add(screen);
-  const knob = part(new THREE.CylinderGeometry(0.045, 0.045, 0.04, 14), 0x22252b, { t: 0.005 });
-  knob.rotation.x = Math.PI / 2; knob.position.set(0.21, 0.04, 0.18); g.add(knob);
-  const led = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 6), new THREE.MeshBasicMaterial({ color: 0x33ff66 }));
-  led.position.set(0.21, -0.12, 0.172); g.add(led);
-  g.position.set(1.55, 0.21, -0.75); g.rotation.y = -0.35;
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.155), new THREE.MeshBasicMaterial({ map: tex }));
+  screen.position.set(-0.08, 0.055, 0.188); g.add(screen);
+  const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.048, 0.042, 20), new THREE.MeshStandardMaterial({ color: 0x2a2e36, metalness: 0.55, roughness: 0.35 }));
+  knob.rotation.x = Math.PI / 2; knob.position.set(0.19, 0.055, 0.195); g.add(knob);
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), new THREE.MeshBasicMaterial({ color: 0x33ff66 }));
+  led.position.set(0.19, -0.11, 0.188); g.add(led);
+  g.position.set(1.56, 0.22, -0.76); g.rotation.y = -0.36;
   scene.add(g);
   let amps = null, blink = 0;
   function draw(on) {
     const c = cv.getContext('2d');
-    c.fillStyle = '#0d1a10'; c.fillRect(0, 0, 256, 128);
-    c.fillStyle = on ? '#7dffa0' : '#3fdc6a';
-    c.font = '900 76px "Segoe UI", monospace'; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText(amps == null ? '---' : `${amps}A`, 128, 64);
+    c.fillStyle = '#08140c'; c.fillRect(0, 0, 256, 128);
+    c.strokeStyle = 'rgba(110,255,150,0.2)'; c.lineWidth = 4; c.strokeRect(4, 4, 248, 120);
+    c.fillStyle = on ? '#96ffb8' : '#40e674';
+    c.font = '900 76px ui-monospace, Consolas, monospace'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(amps == null ? '---' : `${amps}A`, 128, 66);
     tex.needsUpdate = true;
   }
   draw(false);

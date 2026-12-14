@@ -21,6 +21,7 @@ export const ELEKTROT = {
 export const ACI_SECENEKLERI = [45, 90];
 
 // tip: 'alin' (butt) | 't' (T-joint fillet) | 'bindirme' (lap fillet) | 'boru' (pipe-to-plate fillet)
+//    | 'kose' (L-corner) | 'profil' (square hollow RHS tube on base) | 'mentese' (horizontal sleeve on bracket) | 'boru-ek' (pipe-to-pipe)
 export const PARCALAR = [
   {
     id: 'kanal-saci', ad: 'Havalandırma Kanalı Sacı', tip: 'alin', birlesim: 'Alın birleştirme',
@@ -28,9 +29,24 @@ export const PARCALAR = [
     aciklama: 'İnce sac, ağız açmadan küt alın. Elektrot dik durur.',
   },
   {
+    id: 'dolap-kose', ad: 'Takım Dolabı Köşesi', tip: 'kose', birlesim: 'L-Köşe birleştirme',
+    kalinlik: 4, elektrot: 2.5, aci: 45, boy: 150, zorluk: 1.15,
+    aciklama: '90° mıknatıslı gönyede tutulan dış köşe dikişi. Köşeyi eritmeden tam doldur.',
+  },
+  {
+    id: 'sira-profil', ad: 'Okul Sırası Kutu Profili', tip: 'profil', birlesim: 'Kare profil–plaka köşe',
+    kalinlik: 4, elektrot: 2.5, aci: 45, genislik: 60, yukseklik: 95, zorluk: 1.25,
+    aciklama: '60×60 mm içi boş kare kutu profil taban plakasına iki cepheden kaynatılır.',
+  },
+  {
     id: 'raf-konsolu', ad: 'Raf Konsolu', tip: 't', birlesim: 'T birleştirme (iki taraf)',
     kalinlik: 6, elektrot: 3.25, aci: 45, boy: 140, zorluk: 1.3, ikiTaraf: true,
     aciklama: 'Dikme plakaya iki taraftan köşe dikişi. Elektrot köşeyi ikiye böler.',
+  },
+  {
+    id: 'kapi-mentese', ad: 'Atölye Kapı Menteşe Burcu', tip: 'mentese', birlesim: 'Silindir burç–lama köşe',
+    kalinlik: 6, elektrot: 3.25, aci: 45, boy: 130, yaricap: 22, zorluk: 1.35,
+    aciklama: 'Yatay çelik menteşe burcunu taşıyıcı lamaya 45° köşe dikişiyle bağla.',
   },
   {
     id: 'lama-ek', ad: 'Lama Ek Yeri', tip: 'bindirme', birlesim: 'Bindirme birleştirme',
@@ -43,9 +59,29 @@ export const PARCALAR = [
     aciklama: 'Boru plakaya çepeçevre kaynatılır: önce ön yarım, sonra parça döner.',
   },
   {
+    id: 'egzoz-ek', ad: 'Egzoz / Hat Borusu Eki', tip: 'boru-ek', birlesim: 'Boru–boru alın eki',
+    kalinlik: 4, elektrot: 2.5, aci: 90, yaricap: 32, boy: 160, zorluk: 1.45,
+    aciklama: 'V-blok üstünde iki çelik boru uç uca alın kaynatılır.',
+  },
+  {
+    id: 'masa-iskelet', ad: 'Ağır Tezgah Kutu Profili', tip: 'profil', birlesim: 'Kalın kare profil–taban',
+    kalinlik: 6, elektrot: 3.25, aci: 45, genislik: 75, yukseklik: 105, zorluk: 1.5,
+    aciklama: 'Atölye tezgah ayağı: kalın cidarlı kare kutu profili sağlamca kaynat.',
+  },
+  {
+    id: 'traktor-ceki', ad: 'Traktör Çeki Gözü Burcu', tip: 'mentese', birlesim: 'Ağır burç–braket',
+    kalinlik: 8, elektrot: 4.0, aci: 45, boy: 145, yaricap: 28, zorluk: 1.75, zor: true,
+    aciklama: 'Yüksek çekme yükü taşıyan kalın çelik burç. 4 mm elektrotla kesintisiz doldur.',
+  },
+  {
     id: 'ceki-kolu', ad: 'Römork Çeki Kolu', tip: 't', birlesim: 'T birleştirme (kalın)',
     kalinlik: 8, elektrot: 4.0, aci: 45, boy: 170, zorluk: 1.6, ikiTaraf: true,
     aciklama: 'Kalın parça, kalın elektrot, daha yüksek akım. Yük taşıyacak: test acımasız.',
+  },
+  {
+    id: 'tezgah-kose', ad: 'Pres Gövde L-Köşesi', tip: 'kose', birlesim: 'Kalın L-köşe birleştirme',
+    kalinlik: 8, elektrot: 4.0, aci: 45, boy: 170, zorluk: 1.8, zor: true,
+    aciklama: 'Kalın L-köşe gövde plakaları. Açı 45° sabit kalmalı.',
   },
   {
     id: 'korkuluk', ad: 'Korkuluk Dikmesi', tip: 'boru', birlesim: 'Boru-plaka köşe dikişi',

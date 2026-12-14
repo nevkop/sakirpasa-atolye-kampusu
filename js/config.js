@@ -1,50 +1,88 @@
-// Central registry. Adding a new department or game = add an entry here
-// (+ a game module that exports `createGame(ctx)`), nothing else changes.
+// Central registry: Official 4 Vocational Departments & Real Branches of Şakirpaşa MTAL (Adana - Seyhan).
 
 export const SCHOOL_NAME = 'Şakirpaşa Mesleki ve Teknik Anadolu Lisesi';
 export const SITE_NAME = 'Şakirpaşa Atölye Kampüsü';
 
+export const SCHOOL_INFO = {
+  ilce: 'Adana · Seyhan',
+  slogan: 'Gerçek Atölye, Gerçek Meslek · Uygulayarak Öğren!',
+  ozet: 'Adana Seyhan’da bulunan Şakirpaşa Mesleki ve Teknik Anadolu Lisesi bünyesinde 4 teknik alan faaliyet göstermektedir. Öğrencilerimiz atölye uygulamaları ve işletmelerde beceri eğitimi ile mesleğe doğrudan hazırlanır.',
+  instagram: 'sakirpasamtal',
+  instagramUrl: 'https://www.instagram.com/sakirpasamtal/',
+  email: '765108@meb.k12.tr',
+  telefon: '0322 429 02 61',
+  telefonHref: 'tel:+903224290261',
+  avantajlar: [
+    { ikon: '🛠️', baslik: '4 Uygulamalı Atölye', ac: 'Kaynakçılık, Otomotiv Elektromekanik, Soğutma ve İklimlendirme, Plastik Teknolojisi atölyelerinde birebir pratik eğitim.' },
+    { ikon: '📜', baslik: 'Teknisyenlik & İşyeri Açma', ac: 'Mezuniyetle birlikte meslek lisesi diploması, teknisyen unvanı ve işyeri açma belgesi.' },
+    { ikon: '🎓', baslik: 'M.T.O.K. Kontenjanı', ac: 'İlgili mühendislik ve teknoloji fakültelerine meslek lisesi mezunlarına özel ek kontenjan imkânı.' },
+    { ikon: '💼', baslik: '12. Sınıfta İşletme Stajı', ac: 'Son sınıfta haftada 3 gün gerçek servis ve işletmelerde uygulamalı beceri eğitimi.' },
+  ],
+};
+
 export const DEPARTMENTS = [
   {
-    id: 'metal', ad: 'Metal Teknolojisi', kisa: 'Metal', renk: '#ff8a3d', ikon: '🔥',
-    bina: { x: -16, z: 0, rot: 0.75 },
+    id: 'metal', ad: 'Metal Teknolojisi', dal: 'Kaynakçılık', kisa: 'Metal', renk: '#ff8a3d', ikon: '🔥',
+    bina: { x: 11, z: -13, rot: -Math.PI / 2 },
+    tanitim: 'Kaynakçılık dalında örtülü elektrot ark kaynağı, oksigaz (oksi-asetilen) kaynağı/kesimi, gazaltı kaynağı, parça hazırlama ve kaynak dikişi muayenesi öğretilir.',
+    ekipman: 'Kaynak makineleri, oksigaz tüp ve üfleç takımları, otomatik kararan kaynak maskeleri, tesviye ve muayene tezgâhları.',
+    kariyer: 'Kaynakçı, Metal İmalat ve Montaj Teknisyeni, Bakım-Onarım Kaynak Ustası.',
     oyunlar: [
       {
         id: 'kaynak', ad: 'Kaynak Atölyesi', ikon: '⚡', durum: 'aktif',
-        aciklama: 'Her turda farklı bir parça: alın, T, bindirme, boru flanşı. Akımı seç, dikişi çek, kırılma testini geç.',
-        sure: 180, maxPuan: 150000,
+        aciklama: 'Örtülü elektrot ark kaynağı ve Oksigaz (oksi-asetilen) alev ayarı / kesim uygulamaları! Amperi veya nötr alevi ayarla, dikişi çek, cürufu temizle, kırılma testini geç.',
+        sure: 240, maxPuan: 150000,
         yukle: () => import('./games/metal/game.js'),
         rehber: () => import('./games/metal/rehber.js'),
       },
     ],
   },
   {
-    id: 'tesisat', ad: 'Tesisat Teknolojisi ve İklimlendirme', kisa: 'Tesisat', renk: '#4fd18b', ikon: '❄️',
-    bina: { x: -7, z: -13, rot: 0.25 },
+    id: 'tesisat', ad: 'Tesisat Teknolojisi ve İklimlendirme', dal: 'Soğutma ve İklimlendirme', kisa: 'Tesisat', renk: '#4fd18b', ikon: '❄️',
+    bina: { x: -3, z: -17, rot: 0 },
+    tanitim: 'Soğutma ve İklimlendirme dalında split klima montaj ve bakımı, soğutucu akışkan kaçak testi, vakum ve gaz şarjı, kombi ve temel tesisat sistemleri uygulamalı öğretilir.',
+    ekipman: 'Klima iç/dış ünite test standları, vakum pompası, manifold saatleri, dijital gaz terazisi ve kombi eğitim panoları.',
+    kariyer: 'İklimlendirme ve Soğutma Teknisyeni, Klima Yetkili Servis Ustası, Mekanik Bakım Teknisyeni.',
     oyunlar: [
       {
         id: 'servis', ad: 'Acil Servis', ikon: '🧰', durum: 'aktif',
-        aciklama: 'Çağrılar arka arkaya gelir: kombi basıncı, petek havası, damlayan musluk, tıkalı sifon, sızdıran rakor, klima filtresi ve gaz kaçağı. İncele, teşhis koy, güvenli tamir et.',
-        sure: 240, maxPuan: 100000,
+        aciklama: 'Basınçlı suyla klima filtresi & serpantin yıkama, rakorda kaçak köpüğü, vakum ve R32 gaz şarjı, kombi bar ayarı ve PTFE bant sarımı.',
+        sure: 330, maxPuan: 100000,
         yukle: () => import('./games/tesisat/game.js'),
         rehber: () => import('./games/tesisat/rehber.js'),
       },
     ],
   },
   {
-    id: 'motor', ad: 'Motorlu Araçlar Teknolojisi', kisa: 'Motor', renk: '#e04848', ikon: '🔧',
-    bina: { x: 7, z: -13, rot: -0.25 },
+    id: 'motor', ad: 'Otomotiv Teknolojisi', dal: 'Otomotiv Elektromekanik (Oto Tamir)', kisa: 'Otomotiv', renk: '#e04848', ikon: '🔧',
+    bina: { x: -18, z: -6, rot: Math.PI / 2 },
+    tanitim: 'Otomotiv Elektromekanik dalında motor mekaniği, OBD-II arıza tespiti, elektrik devreleri ve multimetre ölçümü, ateşleme, soğutma ve fren bakım-onarımı öğretilir.',
+    ekipman: '2 sütunlu araç lifti, OBD-II arıza tespit cihazı, dijital multimetre, tork anahtarı, buji/sentil ve motor bakım takımları.',
+    kariyer: 'Otomotiv Elektromekanik Teknisyeni, Yetkili Servis Arıza Tespit Uzmanı, Oto Bakım Ustası.',
     oyunlar: [
-      { id: 'ariza-avi', ad: 'Arıza Avı', ikon: '🚗', durum: 'yakinda',
-        aciklama: 'Araç gelir, belirti verir. Ölç, teşhis koy, doğru parçayı değiştir. Yanlış parça süre yer.' },
+      {
+        id: 'ariza-avi', ad: 'Arıza Avı', ikon: '🚗', durum: 'aktif',
+        aciklama: 'Etkileşimli OBD-II el terminali, görsel rehberli dijital multimetre, 0.80 mm sentilli buji değişimi, hidrolik lift ve kabin içi marş testiyle 10 gerçek oto tamir görevi.',
+        sure: 360, maxPuan: 120000,
+        yukle: () => import('./games/motor/game.js'),
+        rehber: () => import('./games/motor/rehber.js'),
+      },
     ],
   },
   {
-    id: 'plastik', ad: 'Plastik Teknolojisi', kisa: 'Plastik', renk: '#3fb6e8', ikon: '🧪',
-    bina: { x: 16, z: 0, rot: -0.75 },
+    id: 'plastik', ad: 'Plastik Teknolojisi', dal: 'Plastik Teknolojisi', kisa: 'Plastik', renk: '#3fb6e8', ikon: '🧪',
+    bina: { x: -18, z: -19, rot: Math.PI },
+    tanitim: 'Plastik Teknolojisi alanında termoplastik hammadde seçimi (PP, ABS, HDPE, POM, PC), enjeksiyon makinesi proses ayarı, kalıp bakımı, kusur giderme ve kumpasla kalite kontrolü öğretilir.',
+    ekipman: 'Plastik enjeksiyon makinesi, PLC kontrol paneli, çelik enjeksiyon kalıpları, hammadde hunisi ve dijital kumpas.',
+    kariyer: 'Plastik Enjeksiyon Operatörü, Kalıp ve Proses Teknisyeni, Polimer Kalite Kontrol Elemanı.',
     oyunlar: [
-      { id: 'seri-uretim', ad: 'Seri Üretim', ikon: '🏭', durum: 'yakinda',
-        aciklama: 'Tek enjeksiyon makinesi, tarife göre farklı ürünler. Sıcaklığı, basıncı ve soğuma süresini ayarla.' },
+      {
+        id: 'seri-uretim', ad: 'Seri Üretim', ikon: '🏭', durum: 'aktif',
+        aciklama: 'Yeni kalıp kurulumu, hatalı parça kusur avı (çapak/eksik dolum/yanık/çarpılma) ve renk değişimi silindir temizleme (purge) senaryolarıyla gerçek enjeksiyon atölyesi.',
+        sure: 330, maxPuan: 120000,
+        yukle: () => import('./games/plastik/game.js'),
+        rehber: () => import('./games/plastik/rehber.js'),
+      },
     ],
   },
 ];
